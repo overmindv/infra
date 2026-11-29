@@ -112,7 +112,7 @@ print(payload["data"]["login"]["token"])
 PY
 )"
 
-university_response="$(graphql 'mutation CreateUniversity($input: CreateUniversityInput!) { createUniversity(input: $input) { id name } }' '{"input":{"name":"Integration University","logoFileId":""}}' "$admin_token")"
+university_response="$(graphql 'mutation CreateUniversity($input: CreateUniversityInput!) { createUniversity(input: $input) { id name } }' '{"input":{"name":"Integration University","logoFileId":"","status":"active"}}' "$admin_token")"
 university_id="$(UNIVERSITY_RESPONSE="$university_response" python3 - <<'PY'
 import json, os
 payload = json.loads(os.environ["UNIVERSITY_RESPONSE"])
@@ -121,7 +121,7 @@ print(payload["data"]["createUniversity"]["id"])
 PY
 )"
 
-program_response="$(graphql 'mutation CreateProgram($input: CreateProgramInput!) { createProgram(input: $input) { id universityId name } }' "{\"input\":{\"universityId\":\"${university_id}\",\"name\":\"Integration Program\"}}" "$admin_token")"
+program_response="$(graphql 'mutation CreateProgram($input: CreateProgramInput!) { createProgram(input: $input) { id universityId name } }' "{\"input\":{\"universityId\":\"${university_id}\",\"name\":\"Integration Program\",\"status\":\"active\"}}" "$admin_token")"
 program_id="$(PROGRAM_RESPONSE="$program_response" UNIVERSITY_ID="$university_id" python3 - <<'PY'
 import json, os
 payload = json.loads(os.environ["PROGRAM_RESPONSE"])
@@ -132,7 +132,7 @@ print(program["id"])
 PY
 )"
 
-course_response="$(graphql 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { id programId name slug } }' "{\"input\":{\"programId\":\"${program_id}\",\"name\":\"Integration Course\"}}" "$admin_token")"
+course_response="$(graphql 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { id programId name slug } }' "{\"input\":{\"programId\":\"${program_id}\",\"name\":\"Integration Course\",\"status\":\"active\"}}" "$admin_token")"
 course_id="$(COURSE_RESPONSE="$course_response" PROGRAM_ID="$program_id" python3 - <<'PY'
 import json, os
 payload = json.loads(os.environ["COURSE_RESPONSE"])
@@ -143,7 +143,7 @@ print(course["id"])
 PY
 )"
 
-intro_response="$(graphql 'mutation CreateTopic($input: CreateTopicInput!) { createTopic(input: $input) { id courseId parentTopicId title } }' "{\"input\":{\"courseId\":\"${course_id}\",\"title\":\"Integration Intro\"}}" "$admin_token")"
+intro_response="$(graphql 'mutation CreateTopic($input: CreateTopicInput!) { createTopic(input: $input) { id courseId parentTopicId title } }' "{\"input\":{\"courseId\":\"${course_id}\",\"title\":\"Integration Intro\",\"status\":\"active\"}}" "$admin_token")"
 intro_id="$(INTRO_RESPONSE="$intro_response" COURSE_ID="$course_id" python3 - <<'PY'
 import json, os
 payload = json.loads(os.environ["INTRO_RESPONSE"])
@@ -154,7 +154,7 @@ print(topic["id"])
 PY
 )"
 
-practice_response="$(graphql 'mutation CreateTopic($input: CreateTopicInput!) { createTopic(input: $input) { id courseId parentTopicId title } }' "{\"input\":{\"courseId\":\"${course_id}\",\"parentTopicId\":\"${intro_id}\",\"title\":\"Integration Practice\"}}" "$admin_token")"
+practice_response="$(graphql 'mutation CreateTopic($input: CreateTopicInput!) { createTopic(input: $input) { id courseId parentTopicId title } }' "{\"input\":{\"courseId\":\"${course_id}\",\"parentTopicId\":\"${intro_id}\",\"title\":\"Integration Practice\",\"status\":\"active\"}}" "$admin_token")"
 practice_id="$(PRACTICE_RESPONSE="$practice_response" COURSE_ID="$course_id" INTRO_ID="$intro_id" python3 - <<'PY'
 import json, os
 payload = json.loads(os.environ["PRACTICE_RESPONSE"])

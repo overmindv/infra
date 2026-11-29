@@ -69,6 +69,7 @@ GENERATED=0
 for key in \
   USERS_POSTGRES_PASSWORD \
   ENTITIES_POSTGRES_PASSWORD \
+  ENTITIES_GATEWAY_TOKEN \
   TASKS_POSTGRES_PASSWORD \
   TASK_HUNTER_POSTGRES_PASSWORD \
   CONTENT_POSTGRES_PASSWORD \
@@ -87,6 +88,10 @@ for key in \
   BOOTSTRAP_SUPERUSER_PASSWORD; do
   ensure_secret "$key"
 done
+
+if [ -z "$(env_value TASKS_ENTITIES_URL)" ]; then
+  set_value TASKS_ENTITIES_URL http://entities:8080
+fi
 
 if [ -z "$(env_value TASK_HUNTER_TELEGRAM_ENABLED)" ]; then
   set_value TASK_HUNTER_TELEGRAM_ENABLED false
