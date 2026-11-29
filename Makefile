@@ -109,7 +109,7 @@ kafka-check: init
 	@INFRA_ENV_FILE=$(ENV_FILE) ./tests/kafka.sh
 
 # Быстрая проверка инфраструктурных файлов
-lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test
+lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test
 	@docker compose --env-file .env.example -f docker-compose.yml config >/dev/null
 	@$(PYTHON) -m unittest discover -s tests -p 'test_production_compose.py'
 	@sh -n scripts/*.sh tests/integration.sh
@@ -122,7 +122,7 @@ lint: release-test sandbox-compose-test release-scan-test content-compose-test m
 	@sh -n tests/kafka-release-perf.sh
 	@sh tests/kafka-topics-plan.sh
 
-.PHONY: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test
+.PHONY: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test
 release-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_release_manifest.py'
 
@@ -137,6 +137,9 @@ content-compose-test:
 
 media-compose-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_media_compose.py'
+
+tasks-catalog-compose-test:
+	@$(PYTHON) -m unittest discover -s tests -p 'test_tasks_catalog_compose.py'
 
 # Запуск тестов сервисов
 test: lint
