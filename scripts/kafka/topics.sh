@@ -12,36 +12,43 @@ bootstrap=${2:-kafka:9092}
 admin_config=${3:-}
 case "$mode:$#" in
     plan:0|plan:1|local:1|local:2) ;;
-    secure:3|catalog-rollout:3|catalog-rollout-feed:3|catalog-rollback-feed:3)
+    secure:3|finalize:3|catalog-rollout:3|catalog-rollout-feed:3|catalog-rollback-feed:3)
         [ -n "$2" ] || die 'bootstrap servers are required'
         [ -f "$admin_config" ] && [ -r "$admin_config" ] || die 'admin properties file is not readable'
         ;;
     *) die 'usage: topics.sh plan | local [bootstrap] | <secure mode> bootstrap admin.properties' ;;
 esac
 legacy() { case "$mode" in catalog-rollout|catalog-rollout-feed|catalog-rollback-feed) return 0 ;; *) return 1 ;; esac; }
-authenticated() { [ "$mode" = secure ] || legacy; }
+authenticated() { [ "$mode" = secure ] || [ "$mode" = finalize ] || legacy; }
+if [ "$mode" = finalize ]; then
+    for value in "${OVM_KAFKA_FEED_TLS:-false}" "${OVM_KAFKA_SANDBOX_TLS:-false}" \
+        "${OVM_KAFKA_CONTENT_TLS:-false}" "${OVM_KAFKA_TASKS_TLS:-false}" "${OVM_KAFKA_RECOMMENDATIONS_TLS:-false}"; do
+        [ "$value" = true ] || die 'finalization requires every client on TLS'
+    done
+    [ "${KAFKA_RESERVE_EXECUTION_V2:-false}" = false ] || die 'finalization does not support reserved v2 clients'
+fi
 sandbox_mode=${OVM_KAFKA_SANDBOX_TLS:-false}
 case "$sandbox_mode" in
     false) ;;
-    true|rollback) legacy || die 'Sandbox TLS requires catalog rollout mode' ;;
+    true|rollback) legacy || [ "$mode" = finalize ] || die 'Sandbox TLS requires catalog rollout mode' ;;
     *) die 'invalid Sandbox TLS mode' ;;
 esac
 content_mode=${OVM_KAFKA_CONTENT_TLS:-false}
 case "$content_mode" in
     false) ;;
-    true|rollback) legacy || die 'Content TLS requires catalog rollout mode' ;;
+    true|rollback) legacy || [ "$mode" = finalize ] || die 'Content TLS requires catalog rollout mode' ;;
     *) die 'invalid Content TLS mode' ;;
 esac
 tasks_mode=${OVM_KAFKA_TASKS_TLS:-false}
 case "$tasks_mode" in
     false) ;;
-    true|rollback) legacy || die 'Tasks TLS requires catalog rollout mode' ;;
+    true|rollback) legacy || [ "$mode" = finalize ] || die 'Tasks TLS requires catalog rollout mode' ;;
     *) die 'invalid Tasks TLS mode' ;;
 esac
 recommendations_mode=${OVM_KAFKA_RECOMMENDATIONS_TLS:-false}
 case "$recommendations_mode" in
     false) ;;
-    true|rollback) legacy || die 'Recommendations TLS requires catalog rollout mode' ;;
+    true|rollback) legacy || [ "$mode" = finalize ] || die 'Recommendations TLS requires catalog rollout mode' ;;
     *) die 'invalid Recommendations TLS mode' ;;
 esac
 
@@ -301,3 +308,25 @@ while IFS= read -r grant; do
 done <<EOF
 $(grants)
 EOF
+
+if [ "$mode" = finalize ]; then
+    # Remove only legacy rules on managed resources; unknown rules require operator review.
+    for kind in allow deny; do
+        set -- kafka-acls --remove --force "--$kind-principal" User:ANONYMOUS \
+            --resource-pattern-type literal --operation Read --operation Write --operation Describe
+        while IFS=' ' read -r topic limit writer reader group; do
+            set -- "$@" --topic "$topic"
+        done <<EOF
+$rows
+EOF
+        kafka "$@" >/dev/null
+        kafka kafka-acls --remove --force "--$kind-principal" User:ANONYMOUS \
+            --resource-pattern-type literal --operation Read --operation Describe \
+            --group "$tasks_group" --group "$sandbox_group" --group "$feed_group" \
+            --group "$recommendations_group" >/dev/null
+    done
+    remaining=$(kafka kafka-acls --list --principal User:ANONYMOUS)
+    if printf '%s\n' "$remaining" | grep -Fq 'principal=User:ANONYMOUS'; then
+        die 'unmanaged anonymous ACLs remain; review them before accepting finalization'
+    fi
+fi

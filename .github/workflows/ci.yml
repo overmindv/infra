@@ -59,6 +59,14 @@ jobs:
       - name: Check Recommendations Kafka TLS, shared ACLs and consumer offsets
         run: sh tests/catalog-kafka-live.sh recommendations
 
+  kafka-final:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check final Kafka listener, named clients and preserved records
+        run: sh tests/catalog-kafka-live.sh final
+
   # E2E-CI отключён
   # e2e:
   #   permissions:
