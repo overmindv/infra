@@ -88,7 +88,7 @@ case "${1:-}" in
         unset OVM_KAFKA_RECOMMENDATIONS_PASSWORD
         exec /__cacert_entrypoint.sh /etc/kafka/docker/run
         ;;
-    provision)
+    provision|health)
         umask 077
         work=$(mktemp -d)
         client=$work/client.properties
@@ -100,13 +100,33 @@ case "${1:-}" in
                 'ssl.truststore.type=PEM' 'ssl.truststore.location=/run/kafka/ca.pem'
             printf 'sasl.jaas.config=%s username="catalog_admin" password="%s";\n' "$plain" "$admin"
         } > "$client"
-        sandbox_credentials
+        if [ "$1" = health ]; then
+            timeout 8 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 \
+                --command-config "$client" --list >/dev/null
+            exit
+        fi
         case "${OVM_KAFKA_FEED_TLS:-false}" in
             true) mode=catalog-rollout-feed ;;
             rollback) mode=catalog-rollback-feed ;;
             false) mode=catalog-rollout ;;
             *) printf '%s\n' 'Invalid Kafka Feed TLS mode' >&2; exit 1 ;;
         esac
+        case "${OVM_KAFKA_FINALIZED:-false}" in
+            true)
+                for value in "${OVM_KAFKA_FEED_TLS:-false}" "${OVM_KAFKA_SANDBOX_TLS:-false}" \
+                    "${OVM_KAFKA_CONTENT_TLS:-false}" "${OVM_KAFKA_TASKS_TLS:-false}" \
+                    "${OVM_KAFKA_RECOMMENDATIONS_TLS:-false}"; do
+                    if [ "$value" != true ]; then
+                        printf '%s\n' 'Kafka finalization requires every client on TLS' >&2
+                        exit 1
+                    fi
+                done
+                mode=finalize
+                ;;
+            false) ;;
+            *) printf '%s\n' 'Invalid Kafka finalization mode' >&2; exit 1 ;;
+        esac
+        sandbox_credentials
         sh /opt/overmind/kafka/topics.sh "$mode" kafka:9094 "$client"
         ;;
     *) exit 2 ;;

@@ -223,6 +223,11 @@ class ProductionComposeTest(unittest.TestCase):
             )
             for mode in ("tls", "rollback")
         }
+        cls.final_kafka_options = {
+            **cls.tasks_kafka_options, "tasks_kafka": "tls", "recommendations_kafka": "tls",
+            "kafka_finalized": True,
+        }
+        cls.final_kafka = deploy.check_compose(deploy.compose_args("app", fixture, **cls.final_kafka_options), env)
 
     def check_app(self, model):
         deploy.check_model(model, "app", self.images["app"], self.migration, self.runner_tls)
@@ -476,6 +481,49 @@ class ProductionComposeTest(unittest.TestCase):
                 model["services"][peer]["environment"][key] = value
                 deploy.check_model(model, "app", self.images["app"], self.migration, self.runner_tls,
                                    tasks_kafka="tls", recommendations_kafka="tls", **self.tasks_kafka_options)
+
+    def test_final_kafka_only_changes_broker_and_provisioning(self):
+        baseline = self.recommendations_kafka["tls"]["services"]
+        model = self.final_kafka
+        deploy.check_model(model, "app", self.images["app"], self.migration, self.runner_tls,
+                           **self.final_kafka_options)
+        services = model["services"]
+        for name in baseline.keys() - {"kafka", "kafka-topics"}:
+            self.assertEqual(services[name], baseline[name])
+        self.assertNotIn("INTERNAL", services["kafka"]["environment"]["KAFKA_LISTENERS"])
+        self.assertFalse(services["kafka"].get("ports"))
+        with self.assertRaisesRegex(ValueError, "final profile"):
+            deploy.check_catalog_kafka(services, True, set(), feed_kafka="tls", content_kafka="tls",
+                                      tasks_kafka="tls", recommendations_kafka="tls")
+
+    def test_final_kafka_rejects_missing_tls_or_any_rollback(self):
+        for key in ("catalog_kafka_tls", "sandbox_kafka_dir", "feed_kafka", "content_kafka",
+                    "tasks_kafka", "recommendations_kafka", "sandbox_kafka_rollback"):
+            replacements = (True,) if key == "sandbox_kafka_rollback" else (
+                (None,) if key.endswith("_dir") or key == "catalog_kafka_tls" else (None, "rollback")
+            )
+            for value in replacements:
+                options = {**self.final_kafka_options, key: value}
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "every client on TLS"):
+                    deploy.compose_args("app", self.app_env, **options)
+
+    def test_final_kafka_rejects_listener_and_healthcheck_drift(self):
+        for key in ("KAFKA_LISTENERS", "KAFKA_ADVERTISED_LISTENERS", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP", "healthcheck"):
+            model = copy.deepcopy(self.final_kafka)
+            broker = model["services"]["kafka"]
+            original = self.recommendations_kafka["tls"]["services"]["kafka"]
+            if key == "healthcheck":
+                broker[key] = original[key]
+            else:
+                broker["environment"][key] = original["environment"][key]
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Kafka"):
+                deploy.check_model(model, "app", self.images["app"], self.migration, self.runner_tls,
+                                   **self.final_kafka_options)
+        model = copy.deepcopy(self.final_kafka)
+        model["services"]["kafka-topics"]["environment"]["KAFKA_RESERVE_EXECUTION_V2"] = "true"
+        with self.assertRaisesRegex(ValueError, "reserved v2 clients"):
+            deploy.check_model(model, "app", self.images["app"], self.migration, self.runner_tls,
+                               **self.final_kafka_options)
 
     def test_catalog_snapshot_token_is_opt_in_and_scoped(self):
         current = self.model["app"]["services"]

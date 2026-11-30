@@ -9,6 +9,9 @@ work=$(mktemp -d)
 project="catalogkafka-$(basename "$work" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')"
 host_owner="$(id -u):$(id -g)"
 base() {
+    if [ -f "$work/network.json" ]; then
+        set -- -f "$work/network.json" "$@"
+    fi
     docker compose --env-file /dev/null --project-directory "$root" -p "$project" \
         -f "$root/tests/catalog-kafka-compose.yml" "$@"
 }
@@ -60,6 +63,19 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 umask 077
+if [ -n "${CATALOG_KAFKA_TEST_SUBNET:-}" ]; then
+    python3 - "$work/network.json" "$CATALOG_KAFKA_TEST_SUBNET" <<'PY'
+import json
+import sys
+from ipaddress import IPv4Network
+from pathlib import Path
+
+network = IPv4Network(sys.argv[2])
+if not any(network.subnet_of(IPv4Network(pool)) for pool in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+    sys.exit("Kafka fixture subnet must be a private IPv4 range")
+Path(sys.argv[1]).write_text(json.dumps({"networks": {"default": {"ipam": {"config": [{"subnet": str(network)}]}}}}))
+PY
+fi
 export RELEASE_CATALOG_KAFKA_TLS_DIR="$work/pki"
 export CATALOG_KAFKA_TEST_DATA="$work/data"
 mkdir -m 755 "$RELEASE_CATALOG_KAFKA_TLS_DIR" "$CATALOG_KAFKA_TEST_DATA"
@@ -381,7 +397,107 @@ recommendations_rollout() {
     printf '%s\n' 'Recommendations TLS, shared material ACLs and offsets survived rollout and rollback'
 }
 
+all_clients() {
+    sandbox_tls -f "$root/deploy/compose.content-kafka-tls.yml" \
+        -f "$root/deploy/compose.tasks-kafka-tls.yml" -f "$root/deploy/compose.recommendations-kafka-tls.yml" "$@"
+}
+finalized() {
+    all_clients -f "$root/deploy/compose.kafka-final.yml" "$@"
+}
+final_clients() {
+    save_client ca.pem < "$work/kafka-ca.pem"
+    properties catalog_admin "$OVM_KAFKA_CATALOG_ADMIN_PASSWORD" ca.pem admin.properties
+    properties entities "$OVM_KAFKA_CATALOG_ENTITIES_PASSWORD" ca.pem entities.properties
+    properties feed "$OVM_KAFKA_FEED_PASSWORD" ca.pem feed.properties
+    properties content "$OVM_KAFKA_CONTENT_PASSWORD" ca.pem content.properties
+    properties tasks "$OVM_KAFKA_TASKS_PASSWORD" ca.pem tasks.properties
+    properties recommendations "$OVM_KAFKA_RECOMMENDATIONS_PASSWORD" ca.pem recommendations.properties
+    properties sandbox "$worker_password" ca.pem sandbox.properties SCRAM-SHA-256
+}
+final_rollout() {
+    export CATALOG_KAFKA_TEST_PARTITIONS=1
+    OVM_KAFKA_TASKS_PASSWORD=$(openssl rand -hex 32)
+    OVM_KAFKA_CONTENT_PASSWORD=$(openssl rand -hex 32)
+    OVM_KAFKA_RECOMMENDATIONS_PASSWORD=$(openssl rand -hex 32)
+    export OVM_KAFKA_TASKS_PASSWORD OVM_KAFKA_CONTENT_PASSWORD OVM_KAFKA_RECOMMENDATIONS_PASSWORD
+    export RELEASE_SANDBOX_KAFKA_DIR="$work/worker"
+    mkdir -m 755 "$RELEASE_SANDBOX_KAFKA_DIR"
+    worker_password=$(openssl rand -hex 32)
+    printf '%s\n' sandbox > "$RELEASE_SANDBOX_KAFKA_DIR/username"
+    printf '%s\n' "$worker_password" > "$RELEASE_SANDBOX_KAFKA_DIR/password"
+    chmod 640 "$RELEASE_SANDBOX_KAFKA_DIR/username" "$RELEASE_SANDBOX_KAFKA_DIR/password"
+    fixture_chown 10001:10001 /fixture/worker/username /fixture/worker/password
+
+    secure up -d kafka
+    wait_kafka
+    secure run --rm -T --no-deps kafka-topics
+    printf '%s\n' 'job|first-result' | produce kafka:9092 code-execution.results.v1
+    [ "$(read_one kafka:9092 code-execution.results.v1 tasks-code-results-v1)" = first-result ]
+    printf '%s\n' 'job|queued-result' | produce kafka:9092 code-execution.results.v1
+    printf '%s\n' 'job|queued-request' | produce kafka:9092 code-execution.requests.v1
+
+    all_clients up -d kafka
+    wait_kafka
+    all_clients run --rm -T --no-deps kafka-topics
+    final_clients
+    base exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 \
+        --command-config /tmp/admin.properties --describe | grep PartitionCount: > "$work/topics-before"
+
+    finalized up -d kafka
+    step=0
+    until base exec -T kafka /bin/sh /opt/overmind/kafka/catalog-tls.sh health >/dev/null 2>&1; do
+        step=$((step + 1))
+        [ "$step" -lt 12 ] || { printf '%s\n' 'Final Kafka listener did not become ready' >&2; exit 1; }
+        sleep 1
+    done
+    finalized run --rm -T --no-deps kafka-topics
+    finalized run --rm -T --no-deps kafka-topics
+    final_clients
+    base exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 \
+        --command-config /tmp/admin.properties --describe | grep PartitionCount: > "$work/topics-after"
+    cmp "$work/topics-before" "$work/topics-after"
+    acl_list=$(base exec -T kafka /opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9094 \
+        --command-config /tmp/admin.properties --list)
+    if printf '%s\n' "$acl_list" | grep -Fq 'principal=User:ANONYMOUS'; then
+        printf '%s\n' 'Final Kafka retained anonymous ACLs' >&2
+        exit 1
+    fi
+    if base exec -T kafka timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092' >/dev/null 2>&1; then
+        printf '%s\n' 'Final Kafka still accepts plaintext connections' >&2
+        exit 1
+    fi
+    [ "$(read_one kafka:9094 code-execution.results.v1 tasks-code-results-v1 \
+        --command-config /tmp/tasks.properties --command-property enable.auto.commit=false)" = queued-result ]
+    [ "$(read_one kafka:9094 code-execution.results.v1 tasks-code-results-v1 \
+        --command-config /tmp/tasks.properties)" = queued-result ]
+    [ "$(read_one kafka:9094 code-execution.requests.v1 sandbox-code-execution-v1 \
+        --command-config /tmp/sandbox.properties)" = queued-request ]
+    printf '%s\n' 'job|named-request' | produce kafka:9094 code-execution.requests.v1 --command-config /tmp/tasks.properties
+    [ "$(read_one kafka:9094 code-execution.requests.v1 sandbox-code-execution-v1 \
+        --command-config /tmp/sandbox.properties)" = named-request ]
+    printf '%s\n' 'job|named-result' | produce kafka:9094 code-execution.results.v1 --command-config /tmp/sandbox.properties
+    [ "$(read_one kafka:9094 code-execution.results.v1 tasks-code-results-v1 \
+        --command-config /tmp/tasks.properties)" = named-result ]
+    printf '%s\n' 'catalog|catalog-card' | produce kafka:9094 catalog.activity.v1 --command-config /tmp/entities.properties
+    [ "$(read_one kafka:9094 catalog.activity.v1 feed-v1 --command-config /tmp/feed.properties)" = catalog-card ]
+    printf '%s\n' 'job|outcome' | produce kafka:9094 learning.outcome.v1 --command-config /tmp/tasks.properties
+    [ "$(read_one kafka:9094 learning.outcome.v1 recommendations-learning-evidence-v1 \
+        --command-config /tmp/recommendations.properties)" = outcome ]
+    printf '%s\n' 'material|read' | produce kafka:9094 content.learning.v1 --command-config /tmp/content.properties
+    [ "$(read_one kafka:9094 content.learning.v1 recommendations-learning-evidence-v1 \
+        --command-config /tmp/recommendations.properties)" = read ]
+    printf '%s\n' 'student|goal' | produce kafka:9094 learning.goal.v1 --command-config /tmp/recommendations.properties
+    [ "$(read_partition kafka:9094 learning.goal.v1 --command-config /tmp/admin.properties)" = goal ]
+    printf '%s\n' 'job|foreign-write' | expect_denied TopicAuthorizationException \
+        produce kafka:9094 code-execution.results.v1 --command-config /tmp/tasks.properties \
+        --command-property enable.idempotence=false
+    expect_denied GroupAuthorizationException read_one kafka:9094 learning.outcome.v1 feed-v1 \
+        --command-config /tmp/recommendations.properties
+    printf '%s\n' 'Final Kafka has no plaintext listener or anonymous ACLs; named clients and queued records passed'
+}
+
 case "${1:-}" in
+    final) final_rollout; exit ;;
     sandbox) sandbox_rollout; exit ;;
     content) content_rollout; exit ;;
     tasks) tasks_rollout; exit ;;

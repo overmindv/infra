@@ -1,0 +1,22 @@
+services:
+  kafka:
+    environment:
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:SASL_PLAINTEXT,REPLICA:SASL_PLAINTEXT,SECURE:SASL_SSL
+      KAFKA_LISTENERS: CONTROLLER://127.0.0.1:9093,REPLICA://127.0.0.1:9095,SECURE://:9094
+      KAFKA_ADVERTISED_LISTENERS: REPLICA://127.0.0.1:9095,SECURE://kafka:9094
+    volumes:
+      - type: bind
+        source: ${RELEASE_CATALOG_KAFKA_TLS_DIR:?Kafka TLS directory required}/ca.pem
+        target: /run/kafka/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/opt/overmind/kafka/catalog-tls.sh", "health"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+  kafka-topics:
+    environment:
+      OVM_KAFKA_FINALIZED: "true"

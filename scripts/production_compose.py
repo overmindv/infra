@@ -560,7 +560,7 @@ def verified_kafka_client(environment, username):
 
 
 def check_catalog_kafka(services, enabled, used_secrets, feed_kafka=None, content_kafka=None, tasks_kafka=None,
-                        recommendations_kafka=None):
+                        recommendations_kafka=None, kafka_finalized=False):
     envs = {name: service.get("environment", {}) for name, service in services.items()}
     broker = envs["kafka"]
     entities = envs["entities"]
@@ -586,6 +586,9 @@ def check_catalog_kafka(services, enabled, used_secrets, feed_kafka=None, conten
              "OVM_KAFKA_TASKS_TLS": tasks_kafka, "OVM_KAFKA_RECOMMENDATIONS_TLS": recommendations_kafka}
     mode_value = {"tls": "true", "rollback": "rollback"}
     expected_flags = {("kafka-topics", key, mode_value[mode]) for key, mode in flags.items() if mode}
+    final_flags = {(name, env["OVM_KAFKA_FINALIZED"]) for name, env in envs.items() if "OVM_KAFKA_FINALIZED" in env}
+    if final_flags != ({("kafka-topics", "true")} if kafka_finalized else set()):
+        raise ValueError("Kafka finalization must use the explicit final profile")
     rollout_flags = {(name, key, env[key]) for name, env in envs.items() for key in flags if key in env}
     if actual_keys != (expected_keys if enabled else set()) or rollout_flags != expected_flags:
         raise ValueError("Kafka catalog credentials require the TLS overlay and must stay in their services")
@@ -600,10 +603,13 @@ def check_catalog_kafka(services, enabled, used_secrets, feed_kafka=None, conten
         raise ValueError("expected private Kafka provisioning before Entities startup")
     if any(broker.get(key) != value for key, value in {
         "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": (
-            "CONTROLLER:SASL_PLAINTEXT,REPLICA:SASL_PLAINTEXT,INTERNAL:PLAINTEXT,SECURE:SASL_SSL"
+            "CONTROLLER:SASL_PLAINTEXT,REPLICA:SASL_PLAINTEXT,"
+            + ("" if kafka_finalized else "INTERNAL:PLAINTEXT,") + "SECURE:SASL_SSL"
         ),
-        "KAFKA_LISTENERS": "CONTROLLER://127.0.0.1:9093,REPLICA://127.0.0.1:9095,INTERNAL://:9092,SECURE://:9094",
-        "KAFKA_ADVERTISED_LISTENERS": "REPLICA://127.0.0.1:9095,INTERNAL://kafka:9092,SECURE://kafka:9094",
+        "KAFKA_LISTENERS": ("CONTROLLER://127.0.0.1:9093,REPLICA://127.0.0.1:9095,"
+                            + ("" if kafka_finalized else "INTERNAL://:9092,") + "SECURE://:9094"),
+        "KAFKA_ADVERTISED_LISTENERS": ("REPLICA://127.0.0.1:9095,"
+                                      + ("" if kafka_finalized else "INTERNAL://kafka:9092,") + "SECURE://kafka:9094"),
         "KAFKA_CONTROLLER_QUORUM_VOTERS": "1@127.0.0.1:9093",
         "KAFKA_INTER_BROKER_LISTENER_NAME": "REPLICA",
         "KAFKA_SSL_KEYSTORE_TYPE": "PEM",
@@ -614,6 +620,12 @@ def check_catalog_kafka(services, enabled, used_secrets, feed_kafka=None, conten
         "KAFKA_AUTO_CREATE_TOPICS_ENABLE": "false",
     }.items()):
         raise ValueError("expected private Kafka listeners and default-deny ACLs")
+    if kafka_finalized and services["kafka"].get("healthcheck", {}).get("test") != [
+        "CMD", "/bin/sh", "/opt/overmind/kafka/catalog-tls.sh", "health",
+    ]:
+        raise ValueError("Kafka finalization requires an authenticated healthcheck")
+    if kafka_finalized and job["environment"].get("KAFKA_RESERVE_EXECUTION_V2", "false") != "false":
+        raise ValueError("Kafka finalization does not support reserved v2 clients")
     if not verified_kafka_client(entities, "entities") or any(
         envs[peer].get("KAFKA_CATALOG_ACTIVITY_TOPIC") != "catalog.activity.v1"
         for peer in ("entities", "kafka-topics", "feed")
@@ -716,7 +728,9 @@ def check_sandbox_kafka(services, directory, rollback, used_secrets):
 
 def check_model(model, target, images, migration=None, runner_tls=None, content_tls=None, catalog_kafka_tls=None,
                 feed_kafka=None, sandbox_kafka_dir=None, sandbox_kafka_rollback=False, content_kafka=None,
-                tasks_kafka=None, recommendations_kafka=None):
+                tasks_kafka=None, recommendations_kafka=None, kafka_finalized=False):
+    check_final_kafka_options(target, catalog_kafka_tls, feed_kafka, sandbox_kafka_dir, sandbox_kafka_rollback,
+                              content_kafka, tasks_kafka, recommendations_kafka, kafka_finalized)
     if feed_kafka is not None and catalog_kafka_tls is None:
         raise ValueError("Feed Kafka TLS requires the catalog Kafka TLS overlay")
     if (sandbox_kafka_dir is not None or sandbox_kafka_rollback) and catalog_kafka_tls is None:
@@ -760,6 +774,8 @@ def check_model(model, target, images, migration=None, runner_tls=None, content_
         ca = (catalog_kafka_tls / "ca.pem", f"{CATALOG_KAFKA_PATH}/ca.pem")
         topic_scripts = (ROOT / "scripts/kafka", "/opt/overmind/kafka")
         allowed_mounts["kafka"] = {topic_scripts, (catalog_kafka_tls / "broker.pem", f"{CATALOG_KAFKA_PATH}/broker.pem")}
+        if kafka_finalized:
+            allowed_mounts["kafka"].add(ca)
         allowed_mounts["kafka-topics"].add(ca)
         allowed_mounts["entities"] = {ca}
         if feed_kafka == "tls":
@@ -855,13 +871,24 @@ def check_model(model, target, images, migration=None, runner_tls=None, content_
     check_content_connection(services, content_tls is not None, used_secrets)
     check_material_activity(services)
     check_catalog_kafka(services, catalog_kafka_tls is not None, used_secrets, feed_kafka, content_kafka, tasks_kafka,
-                        recommendations_kafka)
+                        recommendations_kafka, kafka_finalized)
     check_sandbox_kafka(services, sandbox_kafka_dir, sandbox_kafka_rollback, used_secrets)
+
+
+def check_final_kafka_options(target, catalog_kafka_tls, feed_kafka, sandbox_kafka_dir, sandbox_kafka_rollback,
+                              content_kafka, tasks_kafka, recommendations_kafka, enabled):
+    if enabled and (target != "app" or catalog_kafka_tls is None or sandbox_kafka_dir is None
+                    or sandbox_kafka_rollback or any(mode != "tls" for mode in (
+                        feed_kafka, content_kafka, tasks_kafka, recommendations_kafka,
+                    ))):
+        raise ValueError("Kafka finalization requires every client on TLS without rollback flags")
 
 
 def compose_args(target, env_file, content_tls=None, catalog_kafka_tls=None, feed_kafka=None,
                  sandbox_kafka_dir=None, sandbox_kafka_rollback=False, content_kafka=None, tasks_kafka=None,
-                 recommendations_kafka=None):
+                 recommendations_kafka=None, kafka_finalized=False):
+    check_final_kafka_options(target, catalog_kafka_tls, feed_kafka, sandbox_kafka_dir, sandbox_kafka_rollback,
+                              content_kafka, tasks_kafka, recommendations_kafka, kafka_finalized)
     args = ["docker", "compose", "--project-directory", str(ROOT)]
     if target == "app":
         args.extend(("--env-file", str(env_file), "-f", "docker-compose.yml", "-f", "deploy/compose.production.yml"))
@@ -883,6 +910,8 @@ def compose_args(target, env_file, content_tls=None, catalog_kafka_tls=None, fee
             args.extend(("-f", f"deploy/compose.tasks-kafka-{tasks_kafka}.yml"))
         if recommendations_kafka:
             args.extend(("-f", f"deploy/compose.recommendations-kafka-{recommendations_kafka}.yml"))
+        if kafka_finalized:
+            args.extend(("-f", "deploy/compose.kafka-final.yml"))
     else:
         args.extend(("-f", "deploy/compose.runner.yml"))
     return args
@@ -964,6 +993,7 @@ def main():
                                       action="store_const", const="tls")
     recommendations_mode.add_argument("--recommendations-kafka-rollback", dest="recommendations_kafka",
                                       action="store_const", const="rollback")
+    parser.add_argument("--kafka-finalized", action="store_true", help="Disable the legacy listener after client migration")
     args = parser.parse_args()
     app_files = (args.env_file, args.sandbox_migration, args.runner_tls_dir)
     if args.target == "app" and not all(app_files):
@@ -1017,10 +1047,10 @@ def main():
         environment = compose_env(images, migration, runner_tls, content_tls, catalog_kafka_tls, sandbox_kafka_dir)
         compose = compose_args(args.target, env_file, content_tls, catalog_kafka_tls, args.feed_kafka,
                                sandbox_kafka_dir, args.sandbox_kafka_rollback, args.content_kafka, args.tasks_kafka,
-                               args.recommendations_kafka)
+                               args.recommendations_kafka, args.kafka_finalized)
         check_model(check_compose(compose, environment), args.target, images, migration, runner_tls, content_tls,
                     catalog_kafka_tls, args.feed_kafka, sandbox_kafka_dir, args.sandbox_kafka_rollback,
-                    args.content_kafka, args.tasks_kafka, args.recommendations_kafka)
+                    args.content_kafka, args.tasks_kafka, args.recommendations_kafka, args.kafka_finalized)
         if args.action == "up":
             check_host(args.target, environment)
             subprocess.run([*compose, "up", "-d", "--no-build"], check=True, cwd=ROOT, env=environment)

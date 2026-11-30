@@ -45,3 +45,25 @@ reject OVM_KAFKA_RECOMMENDATIONS_TLS=yes
 reject KAFKA_RETENTION_MS=-1
 reject KAFKA_EXECUTION_MAX_BATCH_BYTES=8192
 reject KAFKA_METADATA_MAX_BATCH_BYTES=2147483647
+
+config=$(mktemp)
+trap 'rm -f -- "$config"' EXIT
+for flag in OVM_KAFKA_FEED_TLS OVM_KAFKA_SANDBOX_TLS OVM_KAFKA_CONTENT_TLS \
+    OVM_KAFKA_TASKS_TLS OVM_KAFKA_RECOMMENDATIONS_TLS; do
+    for mode in false rollback; do
+        if result=$(env OVM_KAFKA_FEED_TLS=true OVM_KAFKA_SANDBOX_TLS=true OVM_KAFKA_CONTENT_TLS=true \
+            OVM_KAFKA_TASKS_TLS=true OVM_KAFKA_RECOMMENDATIONS_TLS=true "$flag=$mode" \
+            sh "$script" finalize kafka:9094 "$config" 2>&1); then
+            printf '%s\n' 'Unsafe Kafka finalization was accepted' >&2
+            exit 1
+        fi
+        printf '%s\n' "$result" | grep -Fq 'finalization requires every client on TLS'
+    done
+done
+if result=$(env OVM_KAFKA_FEED_TLS=true OVM_KAFKA_SANDBOX_TLS=true OVM_KAFKA_CONTENT_TLS=true \
+    OVM_KAFKA_TASKS_TLS=true OVM_KAFKA_RECOMMENDATIONS_TLS=true KAFKA_RESERVE_EXECUTION_V2=true \
+    sh "$script" finalize kafka:9094 "$config" 2>&1); then
+    printf '%s\n' 'Kafka finalization accepted unconfigured v2 clients' >&2
+    exit 1
+fi
+printf '%s\n' "$result" | grep -Fq 'finalization does not support reserved v2 clients'
