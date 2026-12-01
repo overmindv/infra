@@ -22,6 +22,7 @@ PYTHON_GO_TARGET = "python-go-runner"
 KAFKA_PATCH_REF = "apache/kafka:4.3.2"
 KAFKA_PATCH_DIGEST = "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
 CANDIDATE_DOCKERFILES = {
+    "clamav": ("infra", "deploy/clamav/Dockerfile"),
     "kafka": ("infra", "deploy/kafka/Dockerfile"),
     "postgres": ("infra", "deploy/postgres/Dockerfile"),
 }
@@ -84,11 +85,13 @@ def pinned_upstream(pins, built_runtime):
 
 
 def make_plan(workspace, sources, pins, registry, release, *, with_postgres=False, with_kafka=False,
-              with_python_go=False):
+              with_clamav=False, with_python_go=False):
     plan_inputs(sources, pins, registry, release)
     if with_python_go and registry != CANDIDATE_REGISTRY:
         raise ValueError("Python/Go runtime is only allowed in private candidates")
-    built_runtime = {name for name, enabled in (("postgres", with_postgres), ("kafka", with_kafka)) if enabled}
+    built_runtime = {name for name, enabled in (
+        ("postgres", with_postgres), ("kafka", with_kafka), ("clamav", with_clamav),
+    ) if enabled}
     dockerfiles = release_dockerfiles(registry, built_runtime)
     if with_python_go and "gojudge" not in dockerfiles:
         raise ValueError("gojudge Dockerfile is missing from the release")
@@ -182,6 +185,7 @@ def verify_source_plan(workspace, plan):
     if plan != make_plan(workspace, plan["sources"], plan["pins"],
                          plan["registry"], plan["release"],
                          with_postgres="postgres" in plan["images"], with_kafka="kafka" in plan["images"],
+                         with_clamav="clamav" in plan["images"],
                          with_python_go=plan["images"].get("gojudge", {}).get("target") == PYTHON_GO_TARGET):
         raise ValueError("plan does not match the pinned source trees")
 
@@ -267,6 +271,8 @@ def main():
                                  help="build Postgres from the pinned Infra commit for a private candidate")
             command.add_argument("--with-kafka", action="store_true",
                                  help="build Kafka from the pinned Infra commit for a private candidate")
+            command.add_argument("--with-clamav", action="store_true",
+                                 help="build ClamAV from the pinned Infra commit for a private candidate")
             command.add_argument("--with-python-go", action="store_true",
                                  help="select the Python/Go go-judge target for a private candidate")
         elif name == "build":
@@ -281,6 +287,7 @@ def main():
             result = make_plan(args.workspace.resolve(), read_json(args.sources),
                                read_json(args.pins), args.registry, args.release,
                                with_postgres=args.with_postgres, with_kafka=args.with_kafka,
+                               with_clamav=args.with_clamav,
                                with_python_go=args.with_python_go)
         elif args.command == "build":
             result = build(args.workspace.resolve(), read_json(args.plan))
