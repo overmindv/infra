@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import os
@@ -68,10 +69,67 @@ class ReleaseTest(unittest.TestCase):
         (self.repo / "source.txt").write_bytes(b"dirty\n")
         (self.repo / ".env").write_bytes(b"FIXTURE_ONLY=untracked\n")
 
-    def plan(self, pins=None, registry="example.invalid/overmindv", *, with_postgres=False, with_kafka=False):
+    def plan(self, pins=None, registry="example.invalid/overmindv", *, with_postgres=False, with_kafka=False,
+             with_python_go=False):
         return release.make_plan(self.workspace, self.sources,
                                  {BASE: DIGEST} if pins is None else pins,
-                                 registry, "v1", with_postgres=with_postgres, with_kafka=with_kafka)
+                                 registry, "v1", with_postgres=with_postgres, with_kafka=with_kafka,
+                                 with_python_go=with_python_go)
+
+    def test_python_go_target_is_explicit_and_preserves_legacy_plans(self):
+        self.catalog["gojudge"] = ("users", "Dockerfile")
+        recipe = self.repo / "Dockerfile"
+        recipe.write_bytes((f"FROM {BASE} AS runtime\n"
+                            f"FROM {BASE} AS python-go-runner\nFROM runtime AS runner\n").encode())
+        git(self.repo, "add", "Dockerfile")
+        git(self.repo, "commit", "-qm", "Python and Go target fixture")
+        sha = git(self.repo, "rev-parse", "HEAD").decode().strip()
+        git(self.repo, "update-ref", "refs/remotes/origin/main", sha)
+        self.sources["users"] = sha
+        registry = release.CANDIDATE_REGISTRY
+        legacy = self.plan(registry=registry)
+        selected = self.plan(registry=registry, with_python_go=True)
+        self.assertNotIn("target", legacy["images"]["gojudge"])
+        self.assertEqual(selected["images"]["gojudge"], {
+            **legacy["images"]["gojudge"], "target": release.PYTHON_GO_TARGET,
+        })
+        for plan in (legacy, selected):
+            release.verify_source_plan(self.workspace, plan)
+        with self.assertRaisesRegex(ValueError, "private candidates"):
+            self.plan(with_python_go=True)
+        for target in ("runtime", "runner", "", 1):
+            modified = copy.deepcopy(selected)
+            modified["images"]["gojudge"]["target"] = target
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "unexpected image source"):
+                release.validate_plan(modified)
+        modified = copy.deepcopy(selected)
+        modified["registry"] = "example.invalid/overmindv"
+        with self.assertRaisesRegex(ValueError, "private candidates"):
+            release.validate_plan(modified)
+        refs = {name: f"{registry}/{name}@{PUSHED_DIGEST}" for name in selected["images"]}
+        self.assertEqual(release_images({"plan": selected, "images": refs}), refs)
+        commands = []
+        run = subprocess.run
+
+        def check_build(command, **opts):
+            if command[0] != "docker":
+                return run(command, **opts)
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch("subprocess.run", side_effect=check_build), patch.object(release, "inspect", return_value=DIGEST):
+            release.build(self.workspace, legacy)
+            release.build(self.workspace, selected)
+        self.assertEqual(sum("--target" in command for command in commands), 1)
+        targeted, = [command for command in commands if "--target" in command]
+        self.assertEqual(targeted[targeted.index("--target") + 1], release.PYTHON_GO_TARGET)
+
+    def test_python_go_target_requires_a_committed_stage(self):
+        with self.assertRaisesRegex(ValueError, "gojudge Dockerfile is missing"):
+            self.plan(registry=release.CANDIDATE_REGISTRY, with_python_go=True)
+        self.catalog["gojudge"] = ("users", "Dockerfile")
+        with self.assertRaisesRegex(ValueError, "target is missing from the source Dockerfile"):
+            self.plan(registry=release.CANDIDATE_REGISTRY, with_python_go=True)
 
     def test_reads_only_committed_sources(self):
         plan = self.plan()

@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import subprocess
-import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -19,6 +18,7 @@ from release_sources import (
 PLATFORM = "linux/amd64"
 RELEASE_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,47}")
 CANDIDATE_REGISTRY = "ghcr.io/overmindv/rc"
+PYTHON_GO_TARGET = "python-go-runner"
 KAFKA_PATCH_REF = "apache/kafka:4.3.2"
 KAFKA_PATCH_DIGEST = "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
 CANDIDATE_DOCKERFILES = {
@@ -83,10 +83,15 @@ def pinned_upstream(pins, built_runtime):
     return {service: pinned_image(ref, pins) for service, ref in refs.items()}
 
 
-def make_plan(workspace, sources, pins, registry, release, *, with_postgres=False, with_kafka=False):
+def make_plan(workspace, sources, pins, registry, release, *, with_postgres=False, with_kafka=False,
+              with_python_go=False):
     plan_inputs(sources, pins, registry, release)
+    if with_python_go and registry != CANDIDATE_REGISTRY:
+        raise ValueError("Python/Go runtime is only allowed in private candidates")
     built_runtime = {name for name, enabled in (("postgres", with_postgres), ("kafka", with_kafka)) if enabled}
     dockerfiles = release_dockerfiles(registry, built_runtime)
+    if with_python_go and "gojudge" not in dockerfiles:
+        raise ValueError("gojudge Dockerfile is missing from the release")
     upstream = pinned_upstream(pins, built_runtime)
     repositories = {name: (workspace / name).resolve() for name in sources}
     records = {}
@@ -99,6 +104,11 @@ def make_plan(workspace, sources, pins, registry, release, *, with_postgres=Fals
         spec = git(repositories[name], "show", f"{sources[name]}:{path}").decode()
         pinned, bases = pin_dockerfile(spec, pins)
         images[service] = {"source": name, "dockerfile": path, "bases": bases}
+        if service == "gojudge" and with_python_go:
+            if not any(line.startswith("FROM ") and line.endswith(f" AS {PYTHON_GO_TARGET}")
+                       for line in pinned.splitlines()):
+                raise ValueError("gojudge Python/Go target is missing from the source Dockerfile")
+            images[service]["target"] = PYTHON_GO_TARGET
         for stage_service, (repo, dockerfile, stage) in STAGE_IMAGES.items():
             if (repo, dockerfile) == (name, path) and any(
                 line.startswith("FROM ") and line.endswith(f" AS {stage}")
@@ -124,6 +134,12 @@ def validate_plan(plan):
     if plan["platform"] != PLATFORM or images.keys() != dockerfiles.keys() | staged.keys():
         raise ValueError("unexpected platform or image set in release plan")
     expected = {service: (repo, path, None) for service, (repo, path) in dockerfiles.items()}
+    if target := images.get("gojudge", {}).get("target"):
+        if target != PYTHON_GO_TARGET:
+            raise ValueError("gojudge: unexpected image source")
+        if plan["registry"] != CANDIDATE_REGISTRY:
+            raise ValueError("Python/Go runtime is only allowed in private candidates")
+        expected["gojudge"] = (*dockerfiles["gojudge"], target)
     for service, (name, path, target) in (expected | staged).items():
         image = images[service]
         if (image["source"], image["dockerfile"], image.get("target")) != (name, path, target):
@@ -165,7 +181,8 @@ def verify_source_plan(workspace, plan):
     validate_plan(plan)
     if plan != make_plan(workspace, plan["sources"], plan["pins"],
                          plan["registry"], plan["release"],
-                         with_postgres="postgres" in plan["images"], with_kafka="kafka" in plan["images"]):
+                         with_postgres="postgres" in plan["images"], with_kafka="kafka" in plan["images"],
+                         with_python_go=plan["images"].get("gojudge", {}).get("target") == PYTHON_GO_TARGET):
         raise ValueError("plan does not match the pinned source trees")
 
 
@@ -250,6 +267,8 @@ def main():
                                  help="build Postgres from the pinned Infra commit for a private candidate")
             command.add_argument("--with-kafka", action="store_true",
                                  help="build Kafka from the pinned Infra commit for a private candidate")
+            command.add_argument("--with-python-go", action="store_true",
+                                 help="select the Python/Go go-judge target for a private candidate")
         elif name == "build":
             command.add_argument("--plan", type=Path, required=True)
         else:
@@ -261,7 +280,8 @@ def main():
         if args.command == "plan":
             result = make_plan(args.workspace.resolve(), read_json(args.sources),
                                read_json(args.pins), args.registry, args.release,
-                               with_postgres=args.with_postgres, with_kafka=args.with_kafka)
+                               with_postgres=args.with_postgres, with_kafka=args.with_kafka,
+                               with_python_go=args.with_python_go)
         elif args.command == "build":
             result = build(args.workspace.resolve(), read_json(args.plan))
         else:
