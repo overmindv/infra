@@ -145,6 +145,8 @@ class ProductionComposeTest(unittest.TestCase):
             "SANDBOX_GOJUDGE_COMPILER_URL=https://runner.fixture.invalid:8444",
             "SANDBOX_TESTS_ACCESS_KEY_ID=ovm-tests-00000001",
             f"SANDBOX_TESTS_SECRET_ACCESS_KEY={103:040x}",
+            "TASKS_SUITE_S3_ACCESS_KEY_ID=ovm-suites-00000001",
+            f"TASKS_SUITE_S3_SECRET_ACCESS_KEY={105:040x}",
             "SANDBOX_ARTIFACTS_ACCESS_KEY_ID=ovm-art-00000001",
             f"SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY={104:040x}",
         ]) + "\n", encoding="utf-8")
@@ -790,6 +792,60 @@ class ProductionComposeTest(unittest.TestCase):
         model = copy.deepcopy(self.model["app"])
         model["services"]["media-buckets"]["environment"]["MEDIA_S3_ACCESS_KEY"] = "ovm-media-00000002"
         with self.assertRaisesRegex(ValueError, "dedicated MinIO identity"):
+            self.check_app(model)
+
+    def test_tasks_publish_suites_in_the_sandbox_reader_prefix(self):
+        services = self.model["app"]["services"]
+        tasks, sandbox = services["tasks"]["environment"], services["sandbox"]["environment"]
+        self.assertEqual(tasks["TASKS_SUITE_S3_BUCKET"], sandbox["SANDBOX_TESTS_BUCKET"])
+        self.assertEqual(tasks["TASKS_SUITE_S3_PREFIX"], sandbox["SANDBOX_TESTS_KEY_PREFIX"])
+        self.assertEqual(tasks["TASKS_SUITE_S3_ENDPOINT"], "http://minio:9000")
+        self.assertNotEqual(tasks["TASKS_SUITE_S3_ACCESS_KEY_ID"], sandbox["SANDBOX_TESTS_ACCESS_KEY_ID"])
+        self.check_app(self.model["app"])
+
+    def test_tasks_suite_storage_cannot_use_another_location(self):
+        for field, value in (
+            ("ENDPOINT", "http://other.invalid:9000"),
+            ("REGION", "other-region"),
+            ("BUCKET", "media"),
+            ("PREFIX", "sandbox-tests/prod/.."),
+        ):
+            with self.subTest(field=field):
+                model = copy.deepcopy(self.model["app"])
+                model["services"]["tasks"]["environment"][f"TASKS_SUITE_S3_{field}"] = value
+                with self.assertRaisesRegex(ValueError, "private test prefix"):
+                    self.check_app(model)
+
+    def test_suite_writer_cannot_reuse_the_sandbox_reader_secret(self):
+        model = copy.deepcopy(self.model["app"])
+        key = "TASKS_SUITE_S3_SECRET_ACCESS_KEY"
+        reader = model["services"]["sandbox"]["environment"]["SANDBOX_TESTS_SECRET_ACCESS_KEY"]
+        for service in ("tasks", "media-buckets"):
+            model["services"][service]["environment"][key] = reader
+        with self.assertRaisesRegex(ValueError, "dedicated MinIO identity"):
+            self.check_app(model)
+
+    def test_suite_writer_credentials_are_required(self):
+        for key in ("TASKS_SUITE_S3_ACCESS_KEY_ID", "TASKS_SUITE_S3_SECRET_ACCESS_KEY"):
+            with self.subTest(key=key):
+                model = copy.deepcopy(self.model["app"])
+                del model["services"]["tasks"]["environment"][key]
+                with self.assertRaisesRegex(ValueError, "dedicated MinIO identity"):
+                    self.check_app(model)
+
+    def test_minio_credentials_cannot_reach_another_service(self):
+        for _, access, secret, _ in deploy.MINIO_IDENTITIES:
+            for key in (access, secret):
+                with self.subTest(key=key):
+                    model = copy.deepcopy(self.model["app"])
+                    model["services"]["api-gateway"]["environment"][key] = "unexpected"
+                    with self.assertRaisesRegex(ValueError, "owning service"):
+                        self.check_app(model)
+
+    def test_suite_writer_must_wait_for_minio_policies(self):
+        model = copy.deepcopy(self.model["app"])
+        model["services"]["tasks"]["depends_on"]["media-buckets"]["condition"] = "service_started"
+        with self.assertRaisesRegex(ValueError, "must wait for MinIO policies"):
             self.check_app(model)
 
     def test_service_secrets_must_be_distinct(self):
