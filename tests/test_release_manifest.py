@@ -70,11 +70,11 @@ class ReleaseTest(unittest.TestCase):
         (self.repo / ".env").write_bytes(b"FIXTURE_ONLY=untracked\n")
 
     def plan(self, pins=None, registry="example.invalid/overmindv", *, with_postgres=False, with_kafka=False,
-             with_python_go=False):
+             with_clamav=False, with_python_go=False):
         return release.make_plan(self.workspace, self.sources,
                                  {BASE: DIGEST} if pins is None else pins,
                                  registry, "v1", with_postgres=with_postgres, with_kafka=with_kafka,
-                                 with_python_go=with_python_go)
+                                 with_clamav=with_clamav, with_python_go=with_python_go)
 
     def test_python_go_target_is_explicit_and_preserves_legacy_plans(self):
         self.catalog["gojudge"] = ("users", "Dockerfile")
@@ -260,37 +260,41 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "upstream images do not match"):
                 release.validate_plan(plan)
 
-    def test_kafka_and_postgres_can_be_built_independently(self):
+    def test_candidate_runtimes_can_be_built_independently(self):
         repo = self.workspace / "infra"
-        for name, image in (("kafka", "apache/kafka"), ("postgres", "postgres")):
+        images = {"kafka": "apache/kafka", "postgres": "postgres", "clamav": "clamav/clamav"}
+        for name, image in images.items():
             recipe = repo / release.CANDIDATE_DOCKERFILES[name][1]
             recipe.parent.mkdir(parents=True)
             recipe.write_bytes(f"FROM {image}@{DIGEST}\n".encode())
         git(repo, "add", "deploy")
-        git(repo, "commit", "-qm", "Built Kafka and Postgres fixtures")
+        git(repo, "commit", "-qm", "Built runtime fixtures")
         sha = git(repo, "rev-parse", "HEAD").decode().strip()
         git(repo, "update-ref", "refs/remotes/origin/main", sha)
         self.sources["infra"] = sha
-        upstream = {"kafka": "apache/kafka:4.3.1", "postgres": "postgres:17-alpine"}
+        upstream = {"kafka": "apache/kafka:4.3.1", "postgres": "postgres:17-alpine",
+                    "clamav": "clamav/clamav:1.4_base"}
         registry = release.CANDIDATE_REGISTRY
         with patch.object(release, "UPSTREAM", upstream):
-            for selected in (set(), {"kafka"}, {"postgres"}, {"kafka", "postgres"}):
+            for selected in (set(), {"kafka"}, {"postgres"}, {"clamav"}, {"kafka", "postgres"},
+                             {"kafka", "clamav"}, {"postgres", "clamav"}, {"kafka", "postgres", "clamav"}):
                 with self.subTest(selected=selected):
                     pins = {BASE: DIGEST, **{ref: PUSHED_DIGEST for role, ref in upstream.items()
                                              if role not in selected}}
                     plan = self.plan(pins, registry, with_kafka="kafka" in selected,
-                                     with_postgres="postgres" in selected)
+                                     with_postgres="postgres" in selected, with_clamav="clamav" in selected)
                     release.verify_source_plan(self.workspace, plan)
                     self.assertEqual(plan["upstream"].keys(), upstream.keys() - selected)
                     self.assertEqual(plan["images"].keys(), self.catalog.keys() | selected)
                     refs = {name: f"{registry}/{name}@{PUSHED_DIGEST}" for name in plan["images"]}
                     self.assertEqual(release_images({"plan": plan, "images": refs}), {**plan["upstream"], **refs})
-                    if "kafka" in selected:
-                        plan["upstream"]["kafka"] = f"apache/kafka@{PUSHED_DIGEST}"
+                    for role in selected:
+                        invalid = copy.deepcopy(plan)
+                        invalid["upstream"][role] = f"{images[role]}@{PUSHED_DIGEST}"
                         with self.assertRaisesRegex(ValueError, "upstream images do not match"):
-                            release.validate_plan(plan)
+                            release.validate_plan(invalid)
             with self.assertRaisesRegex(ValueError, "private candidates"):
-                self.plan(with_kafka=True, with_postgres=True)
+                self.plan(with_kafka=True, with_postgres=True, with_clamav=True)
 
     def test_candidate_labels_link_private_docs_and_keep_source_provenance(self):
         plan = self.plan(registry=release.CANDIDATE_REGISTRY)

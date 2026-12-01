@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_SERVICES = {"gojudge", "gojudge-compiler"}
 
 
-def compose_config(*profiles):
+def compose_config(*profiles, compiler_cpus=None):
     command = [
         "docker", "compose", "--env-file", ".env.example",
         "-f", "docker-compose.yml", "--project-name", "sandbox-compose-test",
@@ -25,6 +25,8 @@ def compose_config(*profiles):
         key: value for key, value in os.environ.items()
         if key.upper() in system_env or key.upper().startswith("DOCKER_")
     }
+    if compiler_cpus is not None:
+        env["SANDBOX_COMPILER_CPUS"] = compiler_cpus
     result = subprocess.run(
         [*command, "config", "--format", "json"], cwd=ROOT, env=env,
         capture_output=True, text=True, check=True, timeout=20,
@@ -33,6 +35,14 @@ def compose_config(*profiles):
 
 
 class SandboxComposeTests(unittest.TestCase):
+    def test_compiler_cpu_limit_has_a_small_default_and_explicit_override(self):
+        for value, expected in ((None, 2), ("", 2), ("1.5", 1.5)):
+            with self.subTest(value=value):
+                config = compose_config("sandbox", "gojudge", compiler_cpus=value)
+                self.assertEqual(float(config["services"]["gojudge-compiler"]["cpus"]), expected)
+        with self.assertRaises(subprocess.CalledProcessError):
+            compose_config("sandbox", "gojudge", compiler_cpus="invalid")
+
     def test_default_and_fake_profiles_do_not_start_gojudge(self):
         default = compose_config()["services"]
         self.assertFalse(RUNTIME_SERVICES.intersection(default))
