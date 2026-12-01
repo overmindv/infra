@@ -43,9 +43,11 @@ for bucket in media-quarantine media sandbox-tests sandbox-artifacts; do
 done
 run "media policy" mc admin policy create local ovm-media /app/minio/media.json
 run "test reader policy" mc admin policy create local ovm-tests-reader /app/minio/tests-reader.json
+run "test writer policy" mc admin policy create local ovm-tests-writer /app/minio/tests-writer.json
 run "artifact writer policy" mc admin policy create local ovm-artifacts-writer /app/minio/artifacts-writer.json
 
 ensure_identity ovm-media "$MEDIA_S3_ACCESS_KEY" "$MEDIA_S3_SECRET_KEY"
 ensure_identity ovm-tests-reader "$SANDBOX_TESTS_ACCESS_KEY_ID" "$SANDBOX_TESTS_SECRET_ACCESS_KEY"
+ensure_identity ovm-tests-writer "$TASKS_SUITE_S3_ACCESS_KEY_ID" "$TASKS_SUITE_S3_SECRET_ACCESS_KEY"
 ensure_identity ovm-artifacts-writer "$SANDBOX_ARTIFACTS_ACCESS_KEY_ID" "$SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY"
 run "public preview policy" mc anonymous set-json /etc/media/public-policy.json local/media

@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec"
+IMAGE = "cgr.dev/chainguard/minio@sha256:bd92a45b821c0d85772c607ed7b49693efe78b3ffffae301b5d1b0981660de22"
 
 
 def require(condition, message):
@@ -95,6 +95,7 @@ def exercise(server, image, base, environment, measure):
     root = (environment["MINIO_ROOT_USER"], environment["MINIO_ROOT_PASSWORD"])
     media = (environment["MEDIA_S3_ACCESS_KEY"], environment["MEDIA_S3_SECRET_KEY"])
     reader = (environment["SANDBOX_TESTS_ACCESS_KEY_ID"], environment["SANDBOX_TESTS_SECRET_ACCESS_KEY"])
+    suites = (environment["TASKS_SUITE_S3_ACCESS_KEY_ID"], environment["TASKS_SUITE_S3_SECRET_ACCESS_KEY"])
     writer = (environment["SANDBOX_ARTIFACTS_ACCESS_KEY_ID"], environment["SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY"])
     for _ in range(2):
         result = bootstrap(server, image, environment)
@@ -105,7 +106,9 @@ def exercise(server, image, base, environment, measure):
     original = "/media/originals/fixture"
     quarantine = "/media-quarantine/uploads/fixture"
     artifact = "/sandbox-artifacts/sandbox-artifacts/prod/runs/fixture/stdout.txt"
-    expect(base, 200, "PUT", suite, root, body="fixture")
+    expect(base, 200, "PUT", suite, suites, body="fixture", headers=("If-None-Match: *",))
+    expect(base, 412, "PUT", suite, suites, body="different", headers=("If-None-Match: *",))
+    require(expect(base, 200, "GET", suite, suites) == "fixture", "conditional suite upload changed content")
     expect(base, 200, "PUT", off_prefix, root, body="fixture")
     require(expect(base, 200, "GET", suite, reader) == "fixture", "hidden test read failed")
     expect(base, 403, "GET", off_prefix, reader)
@@ -113,7 +116,13 @@ def exercise(server, image, base, environment, measure):
     expect(base, 403, "GET", suite)
     expect(base, 403, "GET", suite, media)
     expect(base, 403, "GET", suite, writer)
-    for identity in (media, reader, writer):
+    expect(base, 403, "DELETE", suite, suites)
+    expect(base, 403, "GET", off_prefix, suites)
+    expect(base, 403, "PUT", off_prefix, suites, body="fixture")
+    expect(base, 403, "GET", "/sandbox-tests?list-type=2&prefix=sandbox-tests/prod", suites)
+    expect(base, 403, "PUT", artifact, suites, body="fixture")
+    expect(base, 403, "GET", original, suites)
+    for identity in (media, reader, writer, suites):
         expect(base, 403, "GET", "/minio/admin/v3/info", identity)
     expect(base, 200, "PUT", artifact, writer, body="fixture")
     expect(base, 403, "GET", artifact, writer)
@@ -159,7 +168,22 @@ def exercise(server, image, base, environment, measure):
     print("Media copy and multipart passed; anonymous, cross-bucket and out-of-prefix requests denied")
 
     if measure:
-        benchmark(base, {"root": root, "scoped reader": reader}, suite)
+        benchmark(base, {"root": root, "scoped reader": reader, "suite writer": suites}, suite)
+    suites_replacement = ("ovm-suites-" + secrets.token_hex(4), secrets.token_hex(20))
+    suites_env = dict(environment, TASKS_SUITE_S3_ACCESS_KEY_ID=suites_replacement[0],
+                      TASKS_SUITE_S3_SECRET_ACCESS_KEY=suites_replacement[1])
+    result = bootstrap(server, image, suites_env)
+    require(result.returncode == 0, "new suite writer provisioning failed")
+    require(expect(base, 200, "GET", suite, suites_replacement) == "fixture", "new suite writer cannot verify object")
+    admin(server, "admin", "user", "disable", "local", suites[0])
+    expect(base, 403, "GET", suite, suites)
+    expect(base, 200, "PUT", suite + ".next", suites_replacement, body="next", headers=("If-None-Match: *",))
+    require(expect(base, 200, "GET", suite + ".next", reader) == "next", "reader cannot use the rotated writer's suite")
+    disabled_suites = bootstrap(server, image, environment)
+    require(disabled_suites.returncode != 0 and "unexpected IAM bindings or status" in disabled_suites.stderr,
+            "disabled suite writer was silently revived")
+    environment = suites_env
+    print("Suite writer conditional upload, scoped access and rotation passed; reader remains read-only")
     replacement = ("ovm-media-" + secrets.token_hex(4), secrets.token_hex(20))
     rotated = dict(environment, MEDIA_S3_ACCESS_KEY=replacement[0], MEDIA_S3_SECRET_KEY=replacement[1])
     result = bootstrap(server, image, rotated)
@@ -177,8 +201,8 @@ def exercise(server, image, base, environment, measure):
     require(broad.returncode != 0 and "unexpected IAM bindings or status" in broad.stderr,
             "identity with extra access was accepted")
     logs = docker("logs", server)
-    payload = logs.stdout + logs.stderr + disabled.stderr + broad.stderr
-    for secret in (root[1], media[1], reader[1], writer[1], replacement[1]):
+    payload = logs.stdout + logs.stderr + disabled.stderr + broad.stderr + disabled_suites.stderr
+    for secret in (root[1], media[1], reader[1], writer[1], replacement[1], suites[1], suites_replacement[1]):
         require(secret not in payload, "raw credential was logged")
     print("Rotation kept both keys valid during handover; revoked key and excess IAM grants rejected")
 
@@ -196,6 +220,8 @@ def main():
         "MEDIA_S3_SECRET_KEY": secrets.token_hex(20),
         "SANDBOX_TESTS_ACCESS_KEY_ID": "ovm-tests-00000001",
         "SANDBOX_TESTS_SECRET_ACCESS_KEY": secrets.token_hex(20),
+        "TASKS_SUITE_S3_ACCESS_KEY_ID": "ovm-suites-00000001",
+        "TASKS_SUITE_S3_SECRET_ACCESS_KEY": secrets.token_hex(20),
         "SANDBOX_ARTIFACTS_ACCESS_KEY_ID": "ovm-art-00000001",
         "SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY": secrets.token_hex(20),
     }

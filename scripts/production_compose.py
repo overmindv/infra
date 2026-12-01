@@ -66,6 +66,7 @@ MINIO_POLICIES = (ROOT / "deploy/minio", "/app/minio")
 MINIO_IDENTITIES = (
     ("media", "MEDIA_S3_ACCESS_KEY", "MEDIA_S3_SECRET_KEY", "ovm-media-"),
     ("sandbox", "SANDBOX_TESTS_ACCESS_KEY_ID", "SANDBOX_TESTS_SECRET_ACCESS_KEY", "ovm-tests-"),
+    ("tasks", "TASKS_SUITE_S3_ACCESS_KEY_ID", "TASKS_SUITE_S3_SECRET_ACCESS_KEY", "ovm-suites-"),
     ("sandbox", "SANDBOX_ARTIFACTS_ACCESS_KEY_ID", "SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY", "ovm-art-"),
 )
 SERVICE_TOKENS = {
@@ -418,15 +419,25 @@ def check_minio_credentials(services, used_secrets):
         raise ValueError("MinIO needs a separate root identity and a 40-digit random hex password")
     used_secrets.add(root_secret)
     for service, access_var, secret_var, prefix in MINIO_IDENTITIES:
+        if any(set(spec.get("environment", {})) & {access_var, secret_var}
+               for name, spec in services.items() if name not in {service, "media-buckets"}):
+            raise ValueError(f"{access_var}: credentials must stay in the owning service and MinIO bootstrap")
         runtime = services[service]["environment"]
-        access, secret = runtime[access_var], runtime[secret_var]
-        if (not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{8}", access)
-                or not re.fullmatch(r"[a-f0-9]{40}", secret) or secret in used_secrets
-                or bootstrap[access_var] != access or bootstrap[secret_var] != secret):
+        access, secret = runtime.get(access_var), runtime.get(secret_var)
+        if (not isinstance(access, str) or not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{8}", access)
+                or not isinstance(secret, str) or not re.fullmatch(r"[a-f0-9]{40}", secret) or secret in used_secrets
+                or bootstrap.get(access_var) != access or bootstrap.get(secret_var) != secret):
             raise ValueError(f"{access_var}: expected a dedicated MinIO identity and unique 40-digit hex secret")
         used_secrets.add(secret)
         if not must_wait_for(services[service], "media-buckets"):
             raise ValueError(f"{service}: must wait for MinIO policies")
+    if any(services["tasks"]["environment"].get(key) != value for key, value in {
+        "TASKS_SUITE_S3_ENDPOINT": "http://minio:9000",
+        "TASKS_SUITE_S3_REGION": "us-east-1",
+        "TASKS_SUITE_S3_BUCKET": "sandbox-tests",
+        "TASKS_SUITE_S3_PREFIX": "sandbox-tests/prod",
+    }.items()):
+        raise ValueError("Tasks suite storage must use the private test prefix")
     sandbox = services["sandbox"]["environment"]
     if any(sandbox.get(key) != value for key, value in {
         "SANDBOX_TESTS_BUCKET": "sandbox-tests",

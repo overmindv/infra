@@ -372,8 +372,16 @@ services:
     environment:
       DATABASE_URL: postgres://overmind_app:${TASKS_POSTGRES_PASSWORD:?production database password required}@tasks-postgres:5432/tasks?sslmode=disable
       ENV: production
+      TASKS_SUITE_S3_ENDPOINT: http://minio:9000
+      TASKS_SUITE_S3_REGION: us-east-1
+      TASKS_SUITE_S3_BUCKET: sandbox-tests
+      TASKS_SUITE_S3_PREFIX: sandbox-tests/prod
+      TASKS_SUITE_S3_ACCESS_KEY_ID: ${TASKS_SUITE_S3_ACCESS_KEY_ID:?limited suite writer access key required}
+      TASKS_SUITE_S3_SECRET_ACCESS_KEY: ${TASKS_SUITE_S3_SECRET_ACCESS_KEY:?limited suite writer secret key required}
     depends_on:
       tasks-grants:
+        condition: service_completed_successfully
+      media-buckets:
         condition: service_completed_successfully
 
   feed-migrate:
@@ -497,6 +505,8 @@ services:
       MEDIA_S3_SECRET_KEY: ${MEDIA_S3_SECRET_KEY:?limited S3 secret key required}
       SANDBOX_TESTS_ACCESS_KEY_ID: ${SANDBOX_TESTS_ACCESS_KEY_ID:?limited tests access key required}
       SANDBOX_TESTS_SECRET_ACCESS_KEY: ${SANDBOX_TESTS_SECRET_ACCESS_KEY:?limited tests secret key required}
+      TASKS_SUITE_S3_ACCESS_KEY_ID: ${TASKS_SUITE_S3_ACCESS_KEY_ID:?limited suite writer access key required}
+      TASKS_SUITE_S3_SECRET_ACCESS_KEY: ${TASKS_SUITE_S3_SECRET_ACCESS_KEY:?limited suite writer secret key required}
       SANDBOX_ARTIFACTS_ACCESS_KEY_ID: ${SANDBOX_ARTIFACTS_ACCESS_KEY_ID:?limited artifacts access key required}
       SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY: ${SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY:?limited artifacts secret key required}
 

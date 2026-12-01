@@ -27,6 +27,14 @@ jobs:
       - name: Check catalog Kafka TLS and legacy client access
         run: sh tests/catalog-kafka-live.sh
 
+  minio-suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check suite writer, reader isolation and key rotation
+        run: python3 tests/minio_credentials_smoke.py
+
   sandbox-kafka:
     runs-on: ubuntu-latest
     timeout-minutes: 10
