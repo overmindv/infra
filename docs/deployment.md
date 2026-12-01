@@ -536,15 +536,16 @@ python3 tests/postgres_roles_smoke.py
 ## Доступ к MinIO
 
 Задание `media-buckets` создает бакеты, закрывает анонимный доступ и привязывает
-[политики](../deploy/minio/) к трем учетным записям. Анонимное чтение разрешено
+[политики](../deploy/minio/) к четырем учетным записям. Анонимное чтение разрешено
 только для проверенных публичных WebP. Задание не выдает root-ключ
-Media или Sandbox. Если существующий ID состоит в группе, имеет лишние политики
+Media, Tasks или Sandbox. Если существующий ID состоит в группе, имеет лишние политики
 или отключен, задание завершится ошибкой и не включит его снова.
 
 | Переменные в `app.env` | Формат ID | Права |
 | --- | --- | --- |
 | `MEDIA_S3_ACCESS_KEY`, `MEDIA_S3_SECRET_KEY` | `ovm-media-<8 hex>` | Чтение, запись и удаление в `media-quarantine/uploads/*`, `media/originals/*`, `media/variants/*` и `media/public/verified/variants/*/*.webp` |
 | `SANDBOX_TESTS_ACCESS_KEY_ID`, `SANDBOX_TESTS_SECRET_ACCESS_KEY` | `ovm-tests-<8 hex>` | Чтение в `sandbox-tests/sandbox-tests/prod/*` |
+| `TASKS_SUITE_S3_ACCESS_KEY_ID`, `TASKS_SUITE_S3_SECRET_ACCESS_KEY` | `ovm-suites-<8 hex>` | Запись и чтение в `sandbox-tests/sandbox-tests/prod/*`, без удаления и списка бакета |
 | `SANDBOX_ARTIFACTS_ACCESS_KEY_ID`, `SANDBOX_ARTIFACTS_SECRET_ACCESS_KEY` | `ovm-art-<8 hex>` | Только запись в `sandbox-artifacts/sandbox-artifacts/prod/runs/*` |
 
 Media может отменять multipart и читать список частей только в
@@ -555,8 +556,11 @@ Media может отменять multipart и читать список час�
 Для readiness Media отдельно разрешен `ListBucket` на `media`: операция
 [`HeadBucket`](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html)
 проверяет это право. Оно не дает читать содержимое остальных бакетов.
-Ключ чтения тестов не публикует новые suite. Публикацию и резервные копии
-выполняем под отдельными ролями вне worker.
+Ключ чтения тестов не публикует новые suite. Tasks загружает наборы условным
+`PutObject` с `If-None-Match: *`. При повторной публикации сервис читает объект
+и сверяет содержимое, поэтому его отдельной учетке нужен `GetObject` в том же
+префиксе. Ключ Tasks не передается Sandbox или runner. Резервные копии выполняем
+под отдельной ролью.
 
 `MINIO_ROOT_USER` задаем отдельно, без префиксов рабочих ключей. Каждое значение
 пароля MinIO генерируем независимо, 20 случайных байт в hex (40 знаков).
