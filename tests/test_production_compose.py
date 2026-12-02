@@ -32,6 +32,47 @@ def fixture_release(sql):
     }
 
 
+class ManifestImageTest(unittest.TestCase):
+    def candidate(self):
+        manifest = fixture_release(b"SELECT 1;")
+        manifest["plan"]["registry"] = deploy.CANDIDATE_REGISTRY
+        manifest["plan"]["upstream"].pop("clamav")
+        manifest["images"]["clamav"] = f"{deploy.CANDIDATE_REGISTRY}/clamav@sha256:" + "b" * 64
+        return manifest
+
+    def test_published_clamav_selects_its_candidate_digest(self):
+        manifest = self.candidate()
+        images = deploy.image_env(manifest, "app")
+        self.assertEqual(images["clamav"], manifest["images"]["clamav"])
+        self.assertEqual(images["minio"], manifest["plan"]["upstream"]["minio"])
+        self.assertEqual(deploy.image_env(manifest, "runner"), {"gojudge": manifest["images"]["gojudge"]})
+
+    def test_upstream_clamav_remains_supported(self):
+        manifest = fixture_release(b"SELECT 1;")
+        self.assertEqual(deploy.image_env(manifest, "app")["clamav"], manifest["plan"]["upstream"]["clamav"])
+
+    def test_clamav_cannot_have_two_sources(self):
+        manifest = self.candidate()
+        manifest["plan"]["upstream"]["clamav"] = "fixture.invalid/clamav@sha256:" + "a" * 64
+        with self.assertRaisesRegex(ValueError, "single private candidate"):
+            deploy.image_env(manifest, "app")
+
+    def test_published_clamav_requires_the_expected_registry_role_and_digest(self):
+        for registry, ref in [
+            ("ghcr.io/overmindv", f"{deploy.CANDIDATE_REGISTRY}/clamav@sha256:" + "b" * 64),
+            (deploy.CANDIDATE_REGISTRY, "example.invalid/clamav@sha256:" + "b" * 64),
+            (deploy.CANDIDATE_REGISTRY, f"{deploy.CANDIDATE_REGISTRY}/kafka@sha256:" + "b" * 64),
+            (deploy.CANDIDATE_REGISTRY, f"{deploy.CANDIDATE_REGISTRY}/clamav:latest"),
+            (deploy.CANDIDATE_REGISTRY, f"{deploy.CANDIDATE_REGISTRY}/clamav@sha256:short"),
+        ]:
+            with self.subTest(registry=registry, ref=ref):
+                manifest = self.candidate()
+                manifest["plan"]["registry"] = registry
+                manifest["images"]["clamav"] = ref
+                with self.assertRaises(ValueError):
+                    deploy.image_env(manifest, "app")
+
+
 class MaterialActivityComposeTest(unittest.TestCase):
     def test_cards_require_the_publisher_and_the_public_subscription(self):
         content = {
@@ -275,6 +316,20 @@ class ProductionComposeTest(unittest.TestCase):
         manifest["images"]["kafka"] = ref.replace("/rc/", "/")
         with self.assertRaisesRegex(ValueError, "single private candidate"):
             deploy.image_env(manifest, "app")
+
+    def test_private_clamav_reaches_the_runtime_without_changing_other_images(self):
+        manifest = copy.deepcopy(self.release)
+        manifest["plan"]["registry"] = deploy.CANDIDATE_REGISTRY
+        manifest["plan"]["upstream"].pop("clamav")
+        ref = f"{deploy.CANDIDATE_REGISTRY}/clamav@sha256:" + "d" * 64
+        manifest["images"]["clamav"] = ref
+        images = deploy.image_env(manifest, "app")
+        env = deploy.compose_env(images, self.migration, self.runner_tls)
+        model = deploy.check_compose(deploy.compose_args("app", self.app_env), env)
+        for name, service in model["services"].items():
+            expected = ref if name == "clamav" else self.model["app"]["services"][name]["image"]
+            with self.subTest(service=name):
+                self.assertEqual(service["image"], expected)
 
     def test_app_and_runner_are_separate(self):
         deploy.check_migration(self.release, self.migration)

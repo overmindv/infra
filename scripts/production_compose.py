@@ -146,8 +146,8 @@ def image_env(manifest, target):
     }
     if target == "app":
         upstream, published = plan["upstream"], manifest["images"]
-        refs.update({name: upstream[name] for name in ("minio", "clamav")})
-        for name in ("kafka", "postgres"):
+        refs["minio"] = upstream["minio"]
+        for name in ("kafka", "postgres", "clamav"):
             if name not in published:
                 refs[name] = upstream[name]
                 continue
