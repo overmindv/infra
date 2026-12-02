@@ -29,6 +29,8 @@ def main():
         (root / "sample.txt").write_bytes(sample)
         (root / "clean.txt").write_bytes(b"clean scanner fixture\n")
         (root / "large.bin").write_bytes(b"x" * (1024 * 1024))
+        for path in root.iterdir():
+            path.chmod(0o644)
         script = """
             clamscan --version
             clamscan --no-summary --database=/probe/fixture.hdb /probe/clean.txt
