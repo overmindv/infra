@@ -431,7 +431,7 @@ services:
         condition: service_started
     privileged: true
     read_only: true
-    cpus: 4
+    cpus: ${SANDBOX_COMPILER_CPUS:-2}
     mem_limit: 3g
     shm_size: 256m
     tmpfs:

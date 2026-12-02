@@ -125,6 +125,7 @@ lint: release-test sandbox-compose-test release-scan-test content-compose-test m
 .PHONY: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test
 release-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_release_manifest.py'
+	@$(PYTHON) -m unittest discover -s tests -p 'test_clamav_runtime_smoke.py'
 
 sandbox-compose-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_sandbox_compose.py'

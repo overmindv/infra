@@ -12,7 +12,13 @@ trap 'exit 1' HUP INT TERM
 case "$#:${1:-}" in
     0:) set -- 4.3.1 4.3.2 ;;
     1:sha256:*) set -- 4.3.2 "$1" ;;
-    *) printf '%s\n' 'Usage: kafka-release-perf.sh [local candidate image ID]' >&2; exit 2 ;;
+    2:sha256:*)
+        case "$2" in
+            sha256:*) ;;
+            *) printf '%s\n' 'Both images must be local image IDs' >&2; exit 2 ;;
+        esac
+        ;;
+    *) printf '%s\n' 'Usage: kafka-release-perf.sh [local candidate image ID] | <before image ID> <after image ID>' >&2; exit 2 ;;
 esac
 
 for version; do
