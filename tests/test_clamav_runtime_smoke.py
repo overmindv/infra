@@ -2,6 +2,8 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 import unittest
@@ -15,6 +17,27 @@ SPEC.loader.exec_module(smoke)
 
 
 class ClamavSmokeTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX file modes")
+    def test_fixtures_are_readable_for_clamav_with_private_umask(self):
+        def run(arguments, **kwargs):
+            if arguments[1] == "run":
+                mount = arguments[arguments.index("--mount") + 1]
+                root = Path(mount.removeprefix("type=bind,source=").partition(",target=")[0])
+                self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o755)
+                self.assertEqual(len(list(root.iterdir())), 4)
+                for path in root.iterdir():
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+                return subprocess.CompletedProcess([], 0, "ClamAV 1.4.7\n" + "Time: 0.1 sec\n" * 3)
+            return subprocess.CompletedProcess([], 1)
+
+        previous = os.umask(0o077)
+        try:
+            with patch.object(sys, "argv", ["smoke", "--image", "example.invalid/clamav"]):
+                with patch.object(smoke.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
+                    smoke.main()
+        finally:
+            os.umask(previous)
+
     def run_smoke(self, first):
         with patch.object(sys, "argv", [
             "clamav_runtime_smoke.py", "--image", "example.invalid/clamav@sha256:" + "a" * 64,
