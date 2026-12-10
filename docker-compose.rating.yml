@@ -1,0 +1,69 @@
+services:
+  rating-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: rating
+      POSTGRES_USER: rating
+      POSTGRES_PASSWORD: ${RATING_POSTGRES_PASSWORD:?set RATING_POSTGRES_PASSWORD in .env}
+    volumes:
+      - rating-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U rating -d rating"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  rating-migrate:
+    image: ${RATING_LOCAL_IMAGE:-overmindv/rating:local}
+    pull_policy: never
+    command: ["migrate", "--dir", "/app/migrations", "up"]
+    environment:
+      DATABASE_URL: &rating-db "postgres://rating:${RATING_POSTGRES_PASSWORD}@rating-postgres:5432/rating?sslmode=disable"
+    depends_on:
+      rating-postgres:
+        condition: service_healthy
+    restart: "no"
+
+  rating:
+    image: ${RATING_LOCAL_IMAGE:-overmindv/rating:local}
+    pull_policy: never
+    build:
+      context: ${RATING_CONTEXT:-../rating}
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+      dockerfile_inline: |
+        FROM golang:1.26.11-alpine AS build
+        ARG GOPROXY=https://proxy.golang.org,direct
+        WORKDIR /src
+        COPY go.mod go.sum ./
+        RUN go mod download
+        COPY cmd ./cmd
+        COPY internal ./internal
+        RUN CGO_ENABLED=0 go build -trimpath -o /rating ./cmd/rating
+        FROM alpine:3.22
+        RUN addgroup -S rating && adduser -S rating -G rating
+        COPY --from=build /rating /usr/local/bin/rating
+        COPY migrations /app/migrations
+        USER rating
+        ENTRYPOINT ["rating"]
+    environment:
+      DATABASE_URL: *rating-db
+      HTTP_ADDR: ":8080"
+      RATING_EDITORIAL_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CONTENT_CONTRIBUTION_TOPIC: ${KAFKA_CONTENT_CONTRIBUTION_TOPIC:-content.contribution.v1}
+    depends_on:
+      rating-migrate:
+        condition: service_completed_successfully
+      kafka-topics:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ready >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+volumes:
+  rating-postgres:
