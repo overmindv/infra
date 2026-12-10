@@ -352,6 +352,14 @@ class ProductionComposeTest(unittest.TestCase):
         self.assertNotIn(service, self.model["app"]["services"])
         self.assertNotIn(volume, self.model["app"]["volumes"])
 
+    def test_gateway_optional_services_do_not_gate_startup(self):
+        gateway = self.model["app"]["services"]["api-gateway"]
+        dependencies = gateway["depends_on"]
+        for name in ("users", "tasks", "entities"):
+            self.assertEqual(dependencies[name]["condition"], "service_healthy")
+        for name in ("task-hunter", "feed"):
+            self.assertNotIn(name, dependencies)
+
     def test_learner_goals_use_the_internal_topic_catalog(self):
         services = self.model["app"]["services"]
         recommendations = services["recommendations"]
