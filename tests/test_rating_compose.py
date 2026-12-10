@@ -38,6 +38,7 @@ class RatingComposeTest(unittest.TestCase):
         self.assertIn("@rating-postgres:5432/rating", rating["environment"]["DATABASE_URL"])
         self.assertEqual(rating["environment"]["RATING_EDITORIAL_ENABLED"], "true")
         self.assertNotIn("ports", rating)
+        self.assertEqual(rating["environment"]["KAFKA_CONTENT_MATERIAL_TOPIC"], "content.material.v1")
         self.assertNotIn("ports", services["rating-postgres"])
 
     def test_internal_rating_reads_share_only_the_profile_token_with_users(self):

@@ -74,7 +74,9 @@ make integration            # проверить полный GraphQL-сцена
 
 Полный запуск с `RATING=1` включает публикацию событий редакторского вклада
 в Content. Rating читает `content.contribution.v1` в группе `rating-editorial-v1`.
-На брокере с ACL право чтения получает `User:rating`. Сервис и его БД
+На брокере с ACL право чтения получает `User:rating`. Он также читает
+`content.material.v1` в группе `rating-withdrawals-v1` для отмены баллов
+за отозванную ревизию. Сервис и его БД
 доступны только внутри Docker-сети. Для чтения рейтинга нужны запущенные
 Users. Полный `make up RATING=1` передаёт обоим сервисам отдельный
 `RATING_USERS_TOKEN`. Токен доступа к самому Rating хранится отдельно в
