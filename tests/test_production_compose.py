@@ -340,6 +340,16 @@ class ProductionComposeTest(unittest.TestCase):
         self.assertEqual(self.model["runner"]["services"].keys(), deploy.RUNNER_IMAGES.keys())
         self.assertTrue(self.model["runner"]["services"].keys().isdisjoint(self.model["app"]["services"]))
 
+    def test_app_and_migrations_can_pull_release_images(self):
+        services = self.model["app"]["services"]
+        for app in deploy.DATABASES:
+            if app == "sandbox":
+                continue
+            for name in (app, f"{app}-migrate"):
+                with self.subTest(service=name):
+                    self.assertIn(services[name].get("pull_policy", "missing"), {"missing", "always"})
+                    self.assertEqual(services[name]["image"], self.images["app"][app])
+
     def test_catalog_bootstrap_is_local_only(self):
         service = "catalog-bootstrap"
         volume = "catalog-bootstrap-state"

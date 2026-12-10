@@ -3,13 +3,13 @@ COMPOSE := docker compose --env-file $(ENV_FILE) -f docker-compose.yml
 LOCAL_COMPOSE := $(COMPOSE) $(if $(filter 1,$(RATING)),-f docker-compose.rating.yml)
 RATING_STACK_ENV := $(if $(filter 1,$(RATING)),CONTENT_KAFKA_ENABLED=true CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true RATING_URL=http://rating:8080)
 # Сколько образов собирать одновременно. На машинах с малым объёмом RAM (8 ГБ и меньше)
-# оставляйте 1–2: иначе одновременно компилируется 16 Go-проектов → Docker OOM (signal: killed).
+# оставляйте 1–2: одновременные Go-сборки могут исчерпать память Docker.
 BUILD_PARALLEL ?= 2
 PYTHON ?= python3
 TIMEOUT ?= 300
 .DEFAULT_GOAL := help
 
-.PHONY: help init up down clean restart status credentials telegram-login build push logs request-logs kafka-check lint test integration update sandbox-up sandbox-down
+.PHONY: help init up start down clean restart status credentials telegram-login build push logs request-logs kafka-check lint test integration update sandbox-up sandbox-down
 .PHONY: agent-context agent-check agent-verify agent-harness-test rating-up rating-compose-test
 
 # Краткая справка по локальному запуску
@@ -17,6 +17,7 @@ help:
 	@echo "make up             Собрать и запустить базовый стек (БЕЗ sandbox)"
 	@echo "make up SANDBOX=1   То же + исполнитель кода sandbox (нужен для verdict по programming-задачам)"
 	@echo "make up RATING=1    То же + локальный Rating"
+	@echo "make start          Запустить из уже собранных образов (SANDBOX и RATING поддерживаются)"
 	@echo "make rating-up      Запустить Rating с отдельной БД и брокером"
 	@echo "make up BUILD_PARALLEL=1  Сборка образов строго по одному (минимум RAM при сборке)"
 	@echo "make sandbox-up     Достроить/поднять только sandbox поверх работающего стека"
@@ -37,27 +38,19 @@ help:
 init:
 	@./scripts/prepare-env.sh $(ENV_FILE)
 
-# SANDBOX=1 включает профиль sandbox (исполнитель кода). Сборка отделена от запуска:
-# образы собираются партиями по BUILD_PARALLEL, чтобы не запускать 16 Go-сборок разом
-# (у docker compose build в Compose v5 нет флага --parallel — партии собирает скрипт).
+# Sandbox и Rating подключаются только при выборе локальных профилей.
 SANDBOX_FLAG := $(if $(SANDBOX),--profile sandbox)
 
-# Сервисы с build-полями (sandbox — опционально, добавляется в конец при SANDBOX=1)
-BUILD_SERVICES := users-migrate users entities-migrate entities tasks-migrate tasks \
-	feed-migrate feed task-hunter-migrate task-hunter recommendations-migrate recommendations api-gateway content-migrate content \
-	media-migrate media frontend $(if $(SANDBOX),sandbox)
-
-# Сборка и запуск локального стека с ожиданием готовности
-up: init
+# Явная сборка один раз. Миграции используют те же образы, что и сервисы.
+up start: init
 	@./scripts/preflight.sh $(ENV_FILE)
-	@./scripts/build-in-parallel.sh "$(ENV_FILE)" "$(BUILD_SERVICES)" $(BUILD_PARALLEL)
-	@$(RATING_STACK_ENV) $(COMPOSE) up -d $(SANDBOX_FLAG)
-	$(if $(filter 1,$(RATING)),@$(MAKE) rating-up)
+	$(if $(filter up,$@),@$(RATING_STACK_ENV) $(LOCAL_COMPOSE) $(SANDBOX_FLAG) --parallel $(BUILD_PARALLEL) build)
+	@$(RATING_STACK_ENV) $(LOCAL_COMPOSE) $(SANDBOX_FLAG) up -d --no-build $(if $(filter 1,$(RATING)),--wait) $(if $(filter start,$@),--pull never)
 	@./scripts/show-local-info.sh $(ENV_FILE)
 
 rating-up: init
 	@$(COMPOSE) -f docker-compose.rating.yml build rating
-	@$(COMPOSE) -f docker-compose.rating.yml up -d --wait rating
+	@$(COMPOSE) -f docker-compose.rating.yml up -d --no-build --wait rating
 
 # Остановка контейнеров с сохранением данных
 down: init
@@ -118,7 +111,7 @@ kafka-check: init
 	@INFRA_ENV_FILE=$(ENV_FILE) ./tests/kafka.sh
 
 # Быстрая проверка инфраструктурных файлов
-lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test rating-compose-test
+lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test rating-compose-test local-build-compose-test
 	@docker compose --env-file .env.example -f docker-compose.yml config >/dev/null
 	@$(PYTHON) -m unittest discover -s tests -p 'test_production_compose.py'
 	@sh -n scripts/*.sh tests/integration.sh
@@ -131,10 +124,13 @@ lint: release-test sandbox-compose-test release-scan-test content-compose-test m
 	@sh -n tests/kafka-release-perf.sh
 	@sh tests/kafka-topics-plan.sh
 
-.PHONY: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test
+.PHONY: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test local-build-compose-test
 release-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_release_manifest.py'
 	@$(PYTHON) -m unittest discover -s tests -p 'test_clamav_runtime_smoke.py'
+
+local-build-compose-test:
+	@$(PYTHON) -m unittest discover -s tests -p 'test_local_build_compose.py'
 
 sandbox-compose-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_sandbox_compose.py'
