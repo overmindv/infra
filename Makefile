@@ -45,7 +45,7 @@ SANDBOX_FLAG := $(if $(SANDBOX),--profile sandbox)
 up start: init
 	@./scripts/preflight.sh $(ENV_FILE)
 	$(if $(filter up,$@),@$(RATING_STACK_ENV) $(LOCAL_COMPOSE) $(SANDBOX_FLAG) --parallel $(BUILD_PARALLEL) build)
-	@$(RATING_STACK_ENV) $(LOCAL_COMPOSE) $(SANDBOX_FLAG) up -d --no-build $(if $(filter 1,$(RATING)),--wait)
+	@$(RATING_STACK_ENV) $(LOCAL_COMPOSE) $(SANDBOX_FLAG) up -d --no-build $(if $(filter 1,$(RATING)),--wait) $(if $(filter start,$@),--pull never)
 	@./scripts/show-local-info.sh $(ENV_FILE)
 
 rating-up: init
