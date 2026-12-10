@@ -119,6 +119,7 @@ services:
       args:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     environment:
+      RATING_USERS_TOKEN: ${RATING_USERS_TOKEN:-}
       HTTP_ADDR: ":8080"
       ENV: staging
       LOG_LEVEL: info
