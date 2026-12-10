@@ -59,6 +59,7 @@ make sandbox-up             # достроить sandbox поверх уже р�
 make up BUILD_PARALLEL=1    # сборка образов строго по одному (минимум RAM при сборке)
 make status                 # показать состояние контейнеров
 make logs                   # показать общие логи
+make kafka-ui               # открыть панель диагностики Kafka
 make kafka-check            # проверить topic'и и полный producer/consumer flow
 make credentials            # показать локальный URL и admin credentials
 make down                   # остановить и сохранить базы
@@ -97,6 +98,11 @@ Users. Полный `make up RATING=1` передаёт обоим сервис�
 Recommendations и Tasks до версий с совместимым полем `difficulty`.
 
 ## Kafka для выполнения кода
+
+Для диагностики запустите `make kafka-ui` и откройте
+`http://localhost:8086`. Порт можно задать через `KAFKA_UI_PORT`.
+Обычный запуск включает брокер Kafka. Панель запускается отдельно и
+останавливается вместе со стеком командой `make down`.
 
 Список топиков, ACL и порядок перехода на новую версию: [инструкция](docs/kafka-topics.md).
 
