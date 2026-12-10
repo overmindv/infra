@@ -11,7 +11,7 @@ for topic in code-execution.requests.v1 code-execution.results.v1 code-execution
 done
 printf '%s\n' "$plan" | grep -Fxq 'user.deleted.v1 262144 - - -'
 printf '%s\n' "$plan" | grep -Fxq 'content.material.v1 262144 content feed feed-v1'
-printf '%s\n' "$plan" | grep -Fxq 'learning.goal.v1 262144 recommendations - -'
+printf '%s\n' "$plan" | grep -Fxq 'learning.goal.v1 262144 recommendations rating rating-goal-v1'
 if printf '%s\n' "$plan" | grep -q 'code-execution\..*\.v2'; then
     exit 1
 fi
