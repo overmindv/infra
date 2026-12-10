@@ -15,10 +15,11 @@ sh scripts/kafka/topics.sh plan
 | `code-execution.events.v1`, `code-execution.deadletter.v1` | Sandbox | Сервисным аккаунтам чтение не выдается |
 | `catalog.activity.v1`, `task.activity.v1` | Entities, Tasks | Feed |
 | `content.content-item-events` | Content | Нет подключенного потребителя |
-| `learning.outcome.v1`, `content.learning.v1` | Tasks, Content | Recommendations, группа `recommendations-learning-evidence-v1` |
-| `learning.goal.v1` | Recommendations | Право чтения не выдается до подключения Rating |
+| `learning.outcome.v1` | Tasks | Recommendations (`recommendations-learning-evidence-v1`), Rating (`rating-solve-v1`) |
+| `content.learning.v1` | Content | Recommendations (`recommendations-learning-evidence-v1`) |
+| `learning.goal.v1` | Recommendations | Rating (`rating-goal-v1`) |
 | `content.material.v1` | Content | Feed (`feed-v1`), право чтения также зарезервировано для Recommendations |
-| `content.contribution.v1` | Content | Пока нет потребителя |
+| `content.contribution.v1` | Content | Rating (`rating-editorial-v1`) |
 | `user.deleted.v1` | Зарезервирован | ACL нет до согласования контракта Users |
 
 По умолчанию срок хранения новых топиков 7 суток, partitions 3, replication
