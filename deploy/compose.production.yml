@@ -288,6 +288,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_USERS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${USERS_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@users-postgres:5432/users?sslmode=disable
 
@@ -325,6 +326,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_USERS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     mem_limit: 768m
     environment:
       DATABASE_URL: postgres://overmind_app:${USERS_POSTGRES_PASSWORD:?production database password required}@users-postgres:5432/users?sslmode=disable
@@ -341,6 +343,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_ENTITIES_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${ENTITIES_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@entities-postgres:5432/entities?sslmode=disable
 
@@ -348,6 +351,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_ENTITIES_IMAGE:?release manifest required}
+    pull_policy: !reset null
     ports: !reset []
     environment:
       DATABASE_URL: postgres://overmind_app:${ENTITIES_POSTGRES_PASSWORD:?production database password required}@entities-postgres:5432/entities?sslmode=disable
@@ -362,6 +366,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_TASKS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${TASKS_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@tasks-postgres:5432/tasks?sslmode=disable
 
@@ -369,6 +374,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_TASKS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_app:${TASKS_POSTGRES_PASSWORD:?production database password required}@tasks-postgres:5432/tasks?sslmode=disable
       ENV: production
@@ -388,6 +394,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_FEED_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${FEED_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@feed-postgres:5432/feed?sslmode=disable
 
@@ -395,6 +402,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_FEED_IMAGE:?release manifest required}
+    pull_policy: !reset null
     ports: !reset []
     environment:
       DATABASE_URL: postgres://overmind_app:${FEED_POSTGRES_PASSWORD:?production database password required}@feed-postgres:5432/feed?sslmode=disable
@@ -407,6 +415,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_TASK_HUNTER_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${TASK_HUNTER_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@task-hunter-postgres:5432/task_hunter?sslmode=disable
 
@@ -414,6 +423,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_TASK_HUNTER_IMAGE:?release manifest required}
+    pull_policy: !reset null
     user: !reset null
     volumes: !reset []
     environment:
@@ -434,6 +444,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_RECOMMENDATIONS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${RECOMMENDATIONS_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@recommendations-postgres:5432/recommendations?sslmode=disable
 
@@ -441,6 +452,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_RECOMMENDATIONS_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_app:${RECOMMENDATIONS_POSTGRES_PASSWORD:?production database password required}@recommendations-postgres:5432/recommendations?sslmode=disable
       RECOMMENDATIONS_RESOURCE_PROJECTION_ENABLED: "false"
@@ -453,6 +465,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_CONTENT_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${CONTENT_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@content-postgres:5432/content?sslmode=disable
 
@@ -460,6 +473,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_CONTENT_IMAGE:?release manifest required}
+    pull_policy: !reset null
     ports: !reset []
     environment:
       DATABASE_URL: postgres://overmind_app:${CONTENT_POSTGRES_PASSWORD:?production database password required}@content-postgres:5432/content?sslmode=disable
@@ -521,6 +535,7 @@ services:
     <<: *job
     build: !reset null
     image: ${RELEASE_MEDIA_IMAGE:?release manifest required}
+    pull_policy: !reset null
     environment:
       DATABASE_URL: postgres://overmind_migrator:${MEDIA_POSTGRES_MIGRATOR_PASSWORD:?production database password required}@media-postgres:5432/media?sslmode=disable
 
@@ -538,6 +553,7 @@ services:
     <<: *service
     build: !reset null
     image: ${RELEASE_MEDIA_IMAGE:?release manifest required}
+    pull_policy: !reset null
     user: "10001:10003"
     mem_limit: 512m
     ports: !reset []
