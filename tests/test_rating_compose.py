@@ -1,0 +1,39 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class RatingComposeTest(unittest.TestCase):
+    def config(self, *files):
+        command = ["docker", "compose", "--env-file", ".env.example", "-f", "docker-compose.yml"]
+        for name in files:
+            command.extend(["-f", name])
+        command.extend(["config", "--format", "json"])
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, check=True, timeout=30)
+        return json.loads(result.stdout)["services"]
+
+    def test_rating_group_has_its_own_read_mapping(self):
+        plan = subprocess.check_output(["sh", "scripts/kafka/topics.sh", "plan"], cwd=ROOT, text=True)
+        self.assertIn("content.contribution.v1 262144 content rating rating-editorial-v1", plan.splitlines())
+
+    def test_opt_in_launch_enables_content_publishing(self):
+        command = ["make", "-n", "up", "RATING=1"]
+        plan = subprocess.check_output(command, cwd=ROOT, text=True, timeout=30)
+        self.assertIn("CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true", plan)
+        self.assertIn("-f docker-compose.rating.yml up -d --wait rating", plan)
+
+    def test_separate_local_overlay_waits_for_migrations_and_topics(self):
+        self.assertNotIn("rating", self.config())
+        services = self.config("docker-compose.rating.yml")
+        rating = services["rating"]
+        self.assertEqual(rating["depends_on"]["rating-migrate"]["condition"], "service_completed_successfully")
+        self.assertEqual(rating["depends_on"]["kafka-topics"]["condition"], "service_completed_successfully")
+        self.assertEqual(services["rating-migrate"]["depends_on"]["rating-postgres"]["condition"], "service_healthy")
+        self.assertIn("@rating-postgres:5432/rating", rating["environment"]["DATABASE_URL"])
+        self.assertEqual(rating["environment"]["RATING_EDITORIAL_ENABLED"], "true")
+        self.assertNotIn("ports", rating)
+        self.assertNotIn("ports", services["rating-postgres"])
