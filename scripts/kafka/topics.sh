@@ -112,7 +112,7 @@ catalog() {
     row "$material_topic" "$metadata_max" content feed "$feed_group"
     row "${KAFKA_CONTENT_LEARNING_TOPIC:-content.learning.v1}" "$metadata_max" content recommendations "$recommendations_group"
     row "${KAFKA_CONTENT_CONTRIBUTION_TOPIC:-content.contribution.v1}" "$metadata_max" content rating "$rating_group"
-    row user.deleted.v1 "$metadata_max" - - -
+    row user.deleted.v1 "$metadata_max" - rating rating-privacy-v1
     if [ "$v2" = true ]; then
         row code-execution.requests.v2 "$execution_max" tasks-v2 sandbox-v2 sandbox-code-execution-v2
         row code-execution.results.v2 "$execution_max" sandbox-v2 tasks-v2 tasks-code-results-v2
