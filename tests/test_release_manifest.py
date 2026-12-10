@@ -93,8 +93,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(selected["images"]["gojudge"], {
             **legacy["images"]["gojudge"], "target": release.PYTHON_GO_TARGET,
         })
-        for plan in (legacy, selected):
-            release.verify_source_plan(self.workspace, plan)
+        for variant, plan in (("legacy", legacy), ("python-go", selected)):
+            with self.subTest(variant=variant):
+                release.verify_source_plan(self.workspace, plan)
         with self.assertRaisesRegex(ValueError, "private candidates"):
             self.plan(with_python_go=True)
         for target in ("runtime", "runner", "", 1):

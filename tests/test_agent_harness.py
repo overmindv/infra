@@ -138,7 +138,8 @@ class HarnessTest(unittest.TestCase):
         result = self.run_cli("verify", "--service", "docs", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for command in ("npm run check", "npm run test", "npm run lint"):
-            self.assertIn("$ " + command, result.stdout)
+            with self.subTest(command=command):
+                self.assertIn("$ " + command, result.stdout)
 
     def test_failing_command_exit_is_propagated_and_later_commands_do_not_run(self):
         users = self.add_users()
