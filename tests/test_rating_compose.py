@@ -37,3 +37,13 @@ class RatingComposeTest(unittest.TestCase):
         self.assertEqual(rating["environment"]["RATING_EDITORIAL_ENABLED"], "true")
         self.assertNotIn("ports", rating)
         self.assertNotIn("ports", services["rating-postgres"])
+
+    def test_internal_rating_reads_share_only_the_profile_token_with_users(self):
+        services = self.config("docker-compose.rating.yml")
+        rating = services["rating"]["environment"]
+        users = services["users"]["environment"]
+        self.assertTrue(rating["RATING_HTTP_TOKEN"])
+        self.assertEqual(rating["RATING_USERS_URL"], "http://users:8080")
+        self.assertTrue(rating["RATING_USERS_TOKEN"])
+        self.assertEqual(rating["RATING_USERS_TOKEN"], users["RATING_USERS_TOKEN"])
+        self.assertNotIn("RATING_HTTP_TOKEN", users)
