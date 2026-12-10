@@ -56,3 +56,4 @@ class LocalBuildComposeTest(unittest.TestCase):
                 if target == "up":
                     self.assertTrue(compose_lines[0].endswith("--parallel 1 build"))
                 self.assertIn(" up -d --no-build --wait", compose_lines[-1])
+                self.assertEqual("--pull never" in compose_lines[-1], target == "start")
