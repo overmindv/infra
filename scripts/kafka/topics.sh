@@ -64,6 +64,8 @@ sandbox_group=${SANDBOX_KAFKA_GROUP_ID:-sandbox-code-execution-v1}
 feed_group=${FEED_CONSUMER_GROUP:-feed-v1}
 recommendations_group=recommendations-learning-evidence-v1
 rating_group=rating-editorial-v1
+rating_solve_group=rating-solve-v1
+rating_goal_group=rating-goal-v1
 material_topic=${KAFKA_CONTENT_MATERIAL_TOPIC:-content.material.v1}
 
 number() {
@@ -106,7 +108,7 @@ catalog() {
     row "${KAFKA_CATALOG_ACTIVITY_TOPIC:-catalog.activity.v1}" "$legacy_max" entities feed "$feed_group"
     row "${KAFKA_TASK_ACTIVITY_TOPIC:-task.activity.v1}" "$legacy_max" tasks feed "$feed_group"
     row learning.outcome.v1 "$metadata_max" tasks recommendations "$recommendations_group"
-    row learning.goal.v1 "$metadata_max" recommendations - -
+    row learning.goal.v1 "$metadata_max" recommendations rating "$rating_goal_group"
     row "$material_topic" "$metadata_max" content feed "$feed_group"
     row "${KAFKA_CONTENT_LEARNING_TOPIC:-content.learning.v1}" "$metadata_max" content recommendations "$recommendations_group"
     row "${KAFKA_CONTENT_CONTRIBUTION_TOPIC:-content.contribution.v1}" "$metadata_max" content rating "$rating_group"
@@ -273,11 +275,16 @@ grants() {
     if legacy; then legacy_reads=1; fi
     printf '%s\n' "$rows" | awk -v material_topic="$material_topic" -v mode="$mode" \
         -v legacy="$legacy_reads" -v sandbox_mode="$sandbox_mode" -v content_mode="$content_mode" \
-        -v tasks_mode="$tasks_mode" -v recommendations_mode="$recommendations_mode" '
+        -v tasks_mode="$tasks_mode" -v recommendations_mode="$recommendations_mode" \
+        -v rating_solve_group="$rating_solve_group" '
         $3 != "-" { print "Write", $3, "--topic", $1 }
         $4 != "-" { print "Read", $4, "--topic", $1 }
         $5 != "-" { print "Read", $4, "--group", $5 }
         $1 == material_topic { print "Read", "recommendations", "--topic", $1 }
+        $1 == "learning.outcome.v1" {
+            print "Read", "rating", "--topic", $1
+            print "Read", "rating", "--group", rating_solve_group
+        }
         legacy && $3 != "-" && $3 != "entities" && $1 != "learning.goal.v1" &&
             (sandbox_mode != "true" || $3 != "sandbox") && (content_mode != "true" || $3 != "content") &&
             (tasks_mode != "true" || $3 != "tasks") {
@@ -324,7 +331,8 @@ EOF
         kafka kafka-acls --remove --force "--$kind-principal" User:ANONYMOUS \
             --resource-pattern-type literal --operation Read --operation Describe \
             --group "$tasks_group" --group "$sandbox_group" --group "$feed_group" \
-            --group "$recommendations_group" --group "$rating_group" >/dev/null
+            --group "$recommendations_group" --group "$rating_group" \
+            --group "$rating_solve_group" --group "$rating_goal_group" >/dev/null
     done
     remaining=$(kafka kafka-acls --list --principal User:ANONYMOUS)
     if printf '%s\n' "$remaining" | grep -Fq 'principal=User:ANONYMOUS'; then

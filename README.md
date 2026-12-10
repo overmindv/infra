@@ -77,6 +77,12 @@ make integration            # проверить полный GraphQL-сцена
 На брокере с ACL право чтения получает `User:rating`. Сервис и его БД
 доступны только внутри Docker-сети.
 
+Учебные начисления включаются через `RATING_LEARNING_ENABLED=true`. Rating
+читает `learning.outcome.v1` в группе `rating-solve-v1` и `learning.goal.v1`
+в группе `rating-goal-v1`. На защищённом брокере обеим группам и обоим топикам
+выдаётся право чтения для `User:rating`. Включайте после обновления
+Recommendations и Tasks до версий с совместимым полем `difficulty`.
+
 ## Kafka для выполнения кода
 
 Список топиков, ACL и порядок перехода на новую версию: [инструкция](docs/kafka-topics.md).
