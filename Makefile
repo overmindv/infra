@@ -1,7 +1,7 @@
 ENV_FILE ?= .env
 COMPOSE := docker compose --env-file $(ENV_FILE) -f docker-compose.yml
 LOCAL_COMPOSE := $(COMPOSE) $(if $(filter 1,$(RATING)),-f docker-compose.rating.yml)
-RATING_CONTENT_ENV := $(if $(filter 1,$(RATING)),CONTENT_KAFKA_ENABLED=true CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true)
+RATING_STACK_ENV := $(if $(filter 1,$(RATING)),CONTENT_KAFKA_ENABLED=true CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true RATING_URL=http://rating:8080)
 # Сколько образов собирать одновременно. На машинах с малым объёмом RAM (8 ГБ и меньше)
 # оставляйте 1–2: иначе одновременно компилируется 16 Go-проектов → Docker OOM (signal: killed).
 BUILD_PARALLEL ?= 2
@@ -51,7 +51,7 @@ BUILD_SERVICES := users-migrate users entities-migrate entities tasks-migrate ta
 up: init
 	@./scripts/preflight.sh $(ENV_FILE)
 	@./scripts/build-in-parallel.sh "$(ENV_FILE)" "$(BUILD_SERVICES)" $(BUILD_PARALLEL)
-	@$(RATING_CONTENT_ENV) $(COMPOSE) up -d $(SANDBOX_FLAG)
+	@$(RATING_STACK_ENV) $(COMPOSE) up -d $(SANDBOX_FLAG)
 	$(if $(filter 1,$(RATING)),@$(MAKE) rating-up)
 	@./scripts/show-local-info.sh $(ENV_FILE)
 

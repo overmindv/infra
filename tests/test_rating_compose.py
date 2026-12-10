@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -8,12 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RatingComposeTest(unittest.TestCase):
-    def config(self, *files):
+    def config(self, *files, **environment):
         command = ["docker", "compose", "--env-file", ".env.example", "-f", "docker-compose.yml"]
         for name in files:
             command.extend(["-f", name])
         command.extend(["config", "--format", "json"])
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, check=True, timeout=30)
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, check=True, timeout=30, env={**os.environ, **environment})
         return json.loads(result.stdout)["services"]
 
     def test_rating_group_has_its_own_read_mapping(self):
@@ -25,6 +26,7 @@ class RatingComposeTest(unittest.TestCase):
         plan = subprocess.check_output(command, cwd=ROOT, text=True, timeout=30)
         self.assertIn("CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true", plan)
         self.assertIn("-f docker-compose.rating.yml up -d --wait rating", plan)
+        self.assertIn("RATING_URL=http://rating:8080", plan)
 
     def test_separate_local_overlay_waits_for_migrations_and_topics(self):
         self.assertNotIn("rating", self.config())
@@ -47,3 +49,10 @@ class RatingComposeTest(unittest.TestCase):
         self.assertTrue(rating["RATING_USERS_TOKEN"])
         self.assertEqual(rating["RATING_USERS_TOKEN"], users["RATING_USERS_TOKEN"])
         self.assertNotIn("RATING_HTTP_TOKEN", users)
+
+    def test_gateway_receives_only_the_rating_http_token(self):
+        env = self.config("docker-compose.rating.yml", RATING_URL="http://rating:8080")
+        gateway = env["api-gateway"]["environment"]
+        self.assertEqual(gateway["RATING_URL"], "http://rating:8080")
+        self.assertEqual(gateway["RATING_HTTP_TOKEN"], env["rating"]["environment"]["RATING_HTTP_TOKEN"])
+        self.assertNotIn("RATING_USERS_TOKEN", gateway)

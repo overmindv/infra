@@ -78,7 +78,8 @@ make integration            # проверить полный GraphQL-сцена
 доступны только внутри Docker-сети. Для чтения рейтинга нужны запущенные
 Users. Полный `make up RATING=1` передаёт обоим сервисам отдельный
 `RATING_USERS_TOKEN`. Токен доступа к самому Rating хранится отдельно в
-`RATING_HTTP_TOKEN`.
+`RATING_HTTP_TOKEN`. При полном запуске Gateway принимает запросы
+`leaderboard`, `myRating` и `scoreHistory` через GraphQL.
 
 Учебные начисления включаются через `RATING_LEARNING_ENABLED=true`. Rating
 читает `learning.outcome.v1` в группе `rating-solve-v1` и `learning.goal.v1`
