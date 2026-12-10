@@ -53,11 +53,11 @@ class ReleasePolicyTest(unittest.TestCase):
         release = release_fixture()
         self.assertEqual(release_images(release).keys(), DOCKERFILES.keys() | UPSTREAM.keys())
         for target in ("users", "sandbox"):
-            current = release["images"][target]
-            release["images"][target] = f"{REGISTRY}/{target}:latest"
-            with self.assertRaisesRegex(ValueError, "expected published image digest"):
-                release_images(release)
-            release["images"][target] = current
+            with self.subTest(target=target):
+                invalid = release_fixture()
+                invalid["images"][target] = f"{REGISTRY}/{target}:latest"
+                with self.assertRaisesRegex(ValueError, "expected published image digest"):
+                    release_images(invalid)
         del release["images"]["gojudge"]
         with self.assertRaisesRegex(ValueError, "every published image"):
             release_images(release)
