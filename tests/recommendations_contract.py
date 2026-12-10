@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Контрактный smoke: настоящие gateway/recommender, synthetic tasks/entities HTTP.
+"""Контрактный smoke: настоящие gateway/recommender и синтетические HTTP-ответы.
 
 Не использует .env, Docker, БД, production данные или внешние AI API.
-Это не full-stack e2e: владельцы каталога и истории заменены контролируемым fixture.
+Каталог, история решений и проверка сессии Users заменены тестовыми ответами.
 """
 import argparse
 import base64
@@ -48,9 +48,21 @@ class Fixtures(BaseHTTPRequestHandler):
     wrong = False
     failing = False
     actors = []
+    sessions = {}
 
     def log_message(self, *_args):
         pass
+
+    def do_POST(self):
+        if self.path != "/internal/session/check":
+            self.send_error(404)
+            return
+        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        state = self.sessions.get(token)
+        if state is None:
+            self.send_error(401)
+            return
+        self.send_json(200, state)
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
@@ -82,6 +94,9 @@ class Fixtures(BaseHTTPRequestHandler):
             body = {"status": "ok"}
         else:
             status, body = 404, {"message": "fixture path not found"}
+        self.send_json(status, body)
+
+    def send_json(self, status, body):
         raw = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -100,10 +115,15 @@ def jwt(user):
     def b64(value):
         return base64.urlsafe_b64encode(value).rstrip(b"=")
     head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    body = b64(json.dumps({"sub": user, "iss": "users", "exp": int(time.time()) + 300,
+    expires = int(time.time()) + 300
+    session_id = f"contract-session-{user}"
+    body = b64(json.dumps({"sub": user, "jti": session_id, "iss": "users", "exp": expires,
                           "iat": int(time.time()) - 1, "roles": ["student"]}).encode())
     unsigned = head + b"." + body
-    return (unsigned + b"." + b64(hmac.new(JWT_SECRET.encode(), unsigned, hashlib.sha256).digest())).decode()
+    token = (unsigned + b"." + b64(hmac.new(JWT_SECRET.encode(), unsigned, hashlib.sha256).digest())).decode()
+    Fixtures.sessions[token] = {"user_id": user, "session_id": session_id, "roles": ["student"],
+                                "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires))}
+    return token
 
 
 def call(url, user=USER, minutes=30, query=QUERY):
