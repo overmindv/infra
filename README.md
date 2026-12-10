@@ -46,6 +46,8 @@ Tasks получает только `TASKS_ENTITIES_URL` и проверяет �
 ```bash
 make up                     # собрать и запустить стек (без sandbox)
 make up SANDBOX=1           # то же + исполнитель кода sandbox (нужен для verdict по programming-задачам)
+make up RATING=1            # то же + локальный Rating
+make rating-up              # только Rating, его PostgreSQL и общий брокер
 make sandbox-up             # достроить sandbox поверх уже работающего стека
 make up BUILD_PARALLEL=1    # сборка образов строго по одному (минимум RAM при сборке)
 make status                 # показать состояние контейнеров
@@ -58,6 +60,22 @@ make integration            # проверить полный GraphQL-сцена
 ```
 
 `tasks` и `task-hunter` доступны только во внутренней Docker-сети. Frontend обращается только к `api-gateway`.
+
+## Локальный Rating
+
+Для первого запуска клонируйте [репозиторий Rating](https://github.com/overmindv/rating)
+в соседний каталог `rating`. Из `infra` выполните `make rating-up`.
+Эта команда запускает брокер, создаёт топики, применяет миграции отдельной БД
+и ждёт готовности Rating. Для запуска вместе с остальными сервисами используйте
+`make up RATING=1`. По желанию добавьте `SANDBOX=1` для проверки программного кода.
+Для просмотра и остановки используйте `make status RATING=1` и
+`make down RATING=1`. Если нужен полный сброс локальных данных, передайте
+`RATING=1` в `make clean`, чтобы удалить также том Rating.
+
+Полный запуск с `RATING=1` включает публикацию событий редакторского вклада
+в Content. Rating читает `content.contribution.v1` в группе `rating-editorial-v1`.
+На брокере с ACL право чтения получает `User:rating`. Сервис и его БД
+доступны только внутри Docker-сети.
 
 ## Kafka для выполнения кода
 

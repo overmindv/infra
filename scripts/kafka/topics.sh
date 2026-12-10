@@ -63,6 +63,7 @@ tasks_group=${KAFKA_RESULTS_CONSUMER_GROUP:-tasks-code-results-v1}
 sandbox_group=${SANDBOX_KAFKA_GROUP_ID:-sandbox-code-execution-v1}
 feed_group=${FEED_CONSUMER_GROUP:-feed-v1}
 recommendations_group=recommendations-learning-evidence-v1
+rating_group=rating-editorial-v1
 material_topic=${KAFKA_CONTENT_MATERIAL_TOPIC:-content.material.v1}
 
 number() {
@@ -108,7 +109,7 @@ catalog() {
     row learning.goal.v1 "$metadata_max" recommendations - -
     row "$material_topic" "$metadata_max" content feed "$feed_group"
     row "${KAFKA_CONTENT_LEARNING_TOPIC:-content.learning.v1}" "$metadata_max" content recommendations "$recommendations_group"
-    row "${KAFKA_CONTENT_CONTRIBUTION_TOPIC:-content.contribution.v1}" "$metadata_max" content - -
+    row "${KAFKA_CONTENT_CONTRIBUTION_TOPIC:-content.contribution.v1}" "$metadata_max" content rating "$rating_group"
     row user.deleted.v1 "$metadata_max" - - -
     if [ "$v2" = true ]; then
         row code-execution.requests.v2 "$execution_max" tasks-v2 sandbox-v2 sandbox-code-execution-v2
@@ -282,13 +283,13 @@ grants() {
             (tasks_mode != "true" || $3 != "tasks") {
             print "Write", "ANONYMOUS", "--topic", $1
         }
-        legacy && $4 != "-" && (mode != "catalog-rollout-feed" || $4 != "feed" ||
+        legacy && $4 != "-" && $4 != "rating" && (mode != "catalog-rollout-feed" || $4 != "feed" ||
             ($1 == material_topic && recommendations_mode != "true")) &&
             (recommendations_mode != "true" || $4 != "recommendations") &&
             (sandbox_mode != "true" || $4 != "sandbox") && (tasks_mode != "true" || $4 != "tasks") {
             print "Read", "ANONYMOUS", "--topic", $1
         }
-        legacy && $5 != "-" && (mode != "catalog-rollout-feed" || $4 != "feed") &&
+        legacy && $5 != "-" && $4 != "rating" && (mode != "catalog-rollout-feed" || $4 != "feed") &&
             (recommendations_mode != "true" || $4 != "recommendations") &&
             (sandbox_mode != "true" || $4 != "sandbox") && (tasks_mode != "true" || $4 != "tasks") {
             print "Read", "ANONYMOUS", "--group", $5
@@ -323,7 +324,7 @@ EOF
         kafka kafka-acls --remove --force "--$kind-principal" User:ANONYMOUS \
             --resource-pattern-type literal --operation Read --operation Describe \
             --group "$tasks_group" --group "$sandbox_group" --group "$feed_group" \
-            --group "$recommendations_group" >/dev/null
+            --group "$recommendations_group" --group "$rating_group" >/dev/null
     done
     remaining=$(kafka kafka-acls --list --principal User:ANONYMOUS)
     if printf '%s\n' "$remaining" | grep -Fq 'principal=User:ANONYMOUS'; then

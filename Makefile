@@ -1,5 +1,7 @@
 ENV_FILE ?= .env
 COMPOSE := docker compose --env-file $(ENV_FILE) -f docker-compose.yml
+LOCAL_COMPOSE := $(COMPOSE) $(if $(filter 1,$(RATING)),-f docker-compose.rating.yml)
+RATING_CONTENT_ENV := $(if $(filter 1,$(RATING)),CONTENT_KAFKA_ENABLED=true CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true)
 # Сколько образов собирать одновременно. На машинах с малым объёмом RAM (8 ГБ и меньше)
 # оставляйте 1–2: иначе одновременно компилируется 16 Go-проектов → Docker OOM (signal: killed).
 BUILD_PARALLEL ?= 2
@@ -8,12 +10,14 @@ TIMEOUT ?= 300
 .DEFAULT_GOAL := help
 
 .PHONY: help init up down clean restart status credentials telegram-login build push logs request-logs kafka-check lint test integration update sandbox-up sandbox-down
-.PHONY: agent-context agent-check agent-verify agent-harness-test
+.PHONY: agent-context agent-check agent-verify agent-harness-test rating-up rating-compose-test
 
 # Краткая справка по локальному запуску
 help:
 	@echo "make up             Собрать и запустить базовый стек (БЕЗ sandbox)"
 	@echo "make up SANDBOX=1   То же + исполнитель кода sandbox (нужен для verdict по programming-задачам)"
+	@echo "make up RATING=1    То же + локальный Rating"
+	@echo "make rating-up      Запустить Rating с отдельной БД и брокером"
 	@echo "make up BUILD_PARALLEL=1  Сборка образов строго по одному (минимум RAM при сборке)"
 	@echo "make sandbox-up     Достроить/поднять только sandbox поверх работающего стека"
 	@echo "make sandbox-down   Остановить и удалить контейнер sandbox"
@@ -47,16 +51,21 @@ BUILD_SERVICES := users-migrate users entities-migrate entities tasks-migrate ta
 up: init
 	@./scripts/preflight.sh $(ENV_FILE)
 	@./scripts/build-in-parallel.sh "$(ENV_FILE)" "$(BUILD_SERVICES)" $(BUILD_PARALLEL)
-	@$(COMPOSE) up -d $(SANDBOX_FLAG)
+	@$(RATING_CONTENT_ENV) $(COMPOSE) up -d $(SANDBOX_FLAG)
+	$(if $(filter 1,$(RATING)),@$(MAKE) rating-up)
 	@./scripts/show-local-info.sh $(ENV_FILE)
+
+rating-up: init
+	@$(COMPOSE) -f docker-compose.rating.yml build rating
+	@$(COMPOSE) -f docker-compose.rating.yml up -d --wait rating
 
 # Остановка контейнеров с сохранением данных
 down: init
-	@$(COMPOSE) down --remove-orphans
+	@$(LOCAL_COMPOSE) down --remove-orphans
 
 # Полное удаление контейнеров и локальных баз данных
 clean: init
-	@$(COMPOSE) down -v --remove-orphans
+	@$(LOCAL_COMPOSE) down -v --remove-orphans
 
 # Перезапуск стека без удаления данных
 restart: down up
@@ -73,7 +82,7 @@ sandbox-down:
 
 # Состояние всех контейнеров
 status: init
-	@$(COMPOSE) ps
+	@$(LOCAL_COMPOSE) ps
 
 # Адреса и локальная учётная запись администратора
 credentials: init
@@ -109,7 +118,7 @@ kafka-check: init
 	@INFRA_ENV_FILE=$(ENV_FILE) ./tests/kafka.sh
 
 # Быстрая проверка инфраструктурных файлов
-lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test
+lint: release-test sandbox-compose-test release-scan-test content-compose-test media-compose-test tasks-catalog-compose-test rating-compose-test
 	@docker compose --env-file .env.example -f docker-compose.yml config >/dev/null
 	@$(PYTHON) -m unittest discover -s tests -p 'test_production_compose.py'
 	@sh -n scripts/*.sh tests/integration.sh
@@ -141,6 +150,9 @@ media-compose-test:
 
 tasks-catalog-compose-test:
 	@$(PYTHON) -m unittest discover -s tests -p 'test_tasks_catalog_compose.py'
+
+rating-compose-test:
+	@$(PYTHON) -m unittest discover -s tests -p 'test_rating_compose.py'
 
 # Запуск тестов сервисов
 test: lint
