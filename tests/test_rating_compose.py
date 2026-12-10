@@ -25,7 +25,9 @@ class RatingComposeTest(unittest.TestCase):
         command = ["make", "-n", "up", "RATING=1"]
         plan = subprocess.check_output(command, cwd=ROOT, text=True, timeout=30)
         self.assertIn("CONTENT_ACTIVITY_ENABLED=true CONTENT_CONTRIBUTION_ENABLED=true", plan)
-        self.assertIn("-f docker-compose.rating.yml up -d --wait rating", plan)
+        startup = next(line for line in plan.splitlines() if " up -d " in line)
+        self.assertIn("-f docker-compose.rating.yml", startup)
+        self.assertIn(" up -d --no-build --wait", startup)
         self.assertIn("RATING_URL=http://rating:8080", plan)
 
     def test_separate_local_overlay_waits_for_migrations_and_topics(self):
