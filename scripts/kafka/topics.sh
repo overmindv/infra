@@ -280,7 +280,11 @@ grants() {
         $3 != "-" { print "Write", $3, "--topic", $1 }
         $4 != "-" { print "Read", $4, "--topic", $1 }
         $5 != "-" { print "Read", $4, "--group", $5 }
-        $1 == material_topic { print "Read", "recommendations", "--topic", $1 }
+        $1 == material_topic {
+            print "Read", "recommendations", "--topic", $1
+            print "Read", "rating", "--topic", $1
+            print "Read", "rating", "--group", "rating-withdrawals-v1"
+        }
         $1 == "learning.outcome.v1" {
             print "Read", "rating", "--topic", $1
             print "Read", "rating", "--group", rating_solve_group
