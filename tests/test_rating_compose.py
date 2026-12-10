@@ -57,3 +57,23 @@ class RatingComposeTest(unittest.TestCase):
         self.assertEqual(gateway["RATING_URL"], "http://rating:8080")
         self.assertEqual(gateway["RATING_HTTP_TOKEN"], env["rating"]["environment"]["RATING_HTTP_TOKEN"])
         self.assertNotIn("RATING_USERS_TOKEN", gateway)
+        self.assertNotIn("RATING_PRIVACY_TOKEN", gateway)
+
+    def test_privacy_stays_disabled_and_uses_a_separate_credential(self):
+        services = self.config("docker-compose.rating.yml", RATING_PRIVACY_TOKEN="privacy-fixture-token")
+        rating = services["rating"]["environment"]
+        self.assertEqual(rating["RATING_PRIVACY_ENABLED"], "false")
+        self.assertEqual(rating["RATING_PRIVACY_ERASURE_ENABLED"], "false")
+        self.assertEqual(rating["RATING_PRIVACY_USERS_URL"], "http://users:8080")
+        self.assertEqual(rating["RATING_PRIVACY_TOKEN"], "privacy-fixture-token")
+        self.assertNotEqual(rating["RATING_PRIVACY_TOKEN"], rating["RATING_HTTP_TOKEN"])
+        self.assertNotEqual(rating["RATING_PRIVACY_TOKEN"], rating["RATING_USERS_TOKEN"])
+        self.assertNotIn("RATING_PRIVACY_TOKEN", services["users"]["environment"])
+
+    def test_privacy_settings_can_be_enabled_independently_for_a_configured_users_service(self):
+        services = self.config("docker-compose.rating.yml", RATING_PRIVACY_ENABLED="true",
+                               RATING_PRIVACY_USERS_URL="https://users.example", RATING_PRIVACY_ERASURE_ENABLED="false")
+        rating = services["rating"]["environment"]
+        self.assertEqual(rating["RATING_PRIVACY_ENABLED"], "true")
+        self.assertEqual(rating["RATING_PRIVACY_ERASURE_ENABLED"], "false")
+        self.assertEqual(rating["RATING_PRIVACY_USERS_URL"], "https://users.example")
