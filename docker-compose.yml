@@ -101,10 +101,8 @@ services:
     restart: unless-stopped
 
   users-migrate:
-    build:
-      context: ../users
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &users-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-users
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://${USERS_POSTGRES_USER:-postgres}:${USERS_POSTGRES_PASSWORD}@users-postgres:5432/${USERS_POSTGRES_DB:-users}?sslmode=disable"
     entrypoint: ["users", "migrate", "--dir", "/app/migrations", "up"]
@@ -114,6 +112,8 @@ services:
     restart: "no"
 
   users:
+    image: *users-local-image
+    pull_policy: never
     build:
       context: ../users
       args:
@@ -163,10 +163,8 @@ services:
     restart: unless-stopped
 
   entities-migrate:
-    build:
-      context: ../entities
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &entities-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-entities
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://entities:${ENTITIES_POSTGRES_PASSWORD}@entities-postgres:5432/entities?sslmode=disable"
     entrypoint: ["entities", "migrate", "--dir", "/app/migrations", "up"]
@@ -176,6 +174,8 @@ services:
     restart: "no"
 
   entities:
+    image: *entities-local-image
+    pull_policy: never
     build:
       context: ../entities
       args:
@@ -222,10 +222,8 @@ services:
     restart: unless-stopped
 
   tasks-migrate:
-    build:
-      context: ../tasks
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &tasks-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-tasks
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://tasks:${TASKS_POSTGRES_PASSWORD}@tasks-postgres:5432/tasks?sslmode=disable"
     entrypoint: ["tasks", "migrate", "--dir", "/app/migrations", "up"]
@@ -235,6 +233,8 @@ services:
     restart: "no"
 
   tasks:
+    image: *tasks-local-image
+    pull_policy: never
     build:
       context: ../tasks
       args:
@@ -292,10 +292,8 @@ services:
     restart: unless-stopped
 
   feed-migrate:
-    build:
-      context: ../feed
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &feed-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-feed
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://feed:${FEED_POSTGRES_PASSWORD}@feed-postgres:5432/feed?sslmode=disable"
     entrypoint: ["feed", "migrate", "--dir", "/app/migrations", "up"]
@@ -305,6 +303,8 @@ services:
     restart: "no"
 
   feed:
+    image: *feed-local-image
+    pull_policy: never
     build:
       context: ../feed
       args:
@@ -479,10 +479,8 @@ services:
     restart: unless-stopped
 
   task-hunter-migrate:
-    build:
-      context: ../task-hunter
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &task_hunter-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-task-hunter
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://task_hunter:${TASK_HUNTER_POSTGRES_PASSWORD}@task-hunter-postgres:5432/task_hunter?sslmode=disable"
     entrypoint: ["task-hunter", "migrate", "--dir", "/app/migrations", "up"]
@@ -492,6 +490,8 @@ services:
     restart: "no"
 
   task-hunter:
+    image: *task_hunter-local-image
+    pull_policy: never
     build:
       context: ../task-hunter
       args:
@@ -551,10 +551,8 @@ services:
     restart: unless-stopped
 
   recommendations-migrate:
-    build:
-      context: ../recommendations
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &recommendations-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-recommendations
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://recommendations:${RECOMMENDATIONS_POSTGRES_PASSWORD}@recommendations-postgres:5432/recommendations?sslmode=disable"
     entrypoint: ["recommendations", "migrate", "--dir", "/app/migrations", "up"]
@@ -564,6 +562,8 @@ services:
     restart: "no"
 
   recommendations:
+    image: *recommendations-local-image
+    pull_policy: never
     build:
       context: ../recommendations
       args:
@@ -719,10 +719,8 @@ services:
     restart: unless-stopped
 
   content-migrate:
-    build:
-      context: ../content
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &content-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-content
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://content:${CONTENT_POSTGRES_PASSWORD}@content-postgres:5432/content?sslmode=disable"
     entrypoint: ["content", "migrate", "--dir", "/app/migrations", "up"]
@@ -732,6 +730,8 @@ services:
     restart: "no"
 
   content:
+    image: *content-local-image
+    pull_policy: never
     build:
       context: ../content
       args:
@@ -860,10 +860,8 @@ services:
     restart: unless-stopped
 
   media-migrate:
-    build:
-      context: ../media
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: &media-local-image ${COMPOSE_PROJECT_NAME:-overmindv}-media
+    pull_policy: never
     environment:
       DATABASE_URL: "postgres://media:${MEDIA_POSTGRES_PASSWORD}@media-postgres:5432/media?sslmode=disable"
     entrypoint: ["media", "migrate", "--dir", "/app/migrations", "up"]
@@ -899,6 +897,8 @@ services:
     restart: unless-stopped
 
   media:
+    image: *media-local-image
+    pull_policy: never
     build:
       context: ../media
       args:
