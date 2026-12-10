@@ -57,3 +57,18 @@ class LocalBuildComposeTest(unittest.TestCase):
                     self.assertTrue(compose_lines[0].endswith("--parallel 1 build"))
                 self.assertIn(" up -d --no-build --wait", compose_lines[-1])
                 self.assertEqual("--pull never" in compose_lines[-1], target == "start")
+
+    def test_kafka_ui_is_only_in_the_diagnostics_profile(self):
+        default = compose("config", "--format", "json")["services"]
+        diagnostics = compose("config", "--format", "json", profiles=("diagnostics",))["services"]
+        self.assertIn("kafka", default)
+        self.assertEqual(set(diagnostics) - set(default), {"kafka-ui"})
+        self.assertEqual(diagnostics["kafka-ui"]["depends_on"]["kafka"]["condition"], "service_healthy")
+
+    def test_kafka_ui_can_be_started_and_managed_separately(self):
+        launch = subprocess.check_output(["make", "-n", "kafka-ui"], cwd=ROOT, text=True)
+        self.assertIn(" up -d --no-build kafka-ui", launch)
+        for target in ("status", "down", "clean"):
+            with self.subTest(target=target):
+                management = subprocess.check_output(["make", "-n", target], cwd=ROOT, text=True)
+                self.assertIn("--profile diagnostics", management)
