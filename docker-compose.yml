@@ -641,6 +641,7 @@ services:
       ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       REQUEST_LOG_PATH: ""
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "${GATEWAY_OTLP_ENDPOINT:-}"
     depends_on:
       users:
         condition: service_healthy
@@ -648,11 +649,7 @@ services:
         condition: service_healthy
       tasks:
         condition: service_healthy
-      task-hunter:
-        condition: service_healthy
       media:
-        condition: service_healthy
-      feed:
         condition: service_healthy
       recommendations:
         condition: service_healthy
