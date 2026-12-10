@@ -10,7 +10,7 @@ TIMEOUT ?= 300
 .DEFAULT_GOAL := help
 
 .PHONY: help init up start down clean restart status credentials telegram-login build push logs request-logs kafka-check lint test integration update sandbox-up sandbox-down
-.PHONY: agent-context agent-check agent-verify agent-harness-test rating-up rating-compose-test
+.PHONY: agent-context agent-check agent-verify agent-harness-test rating-up rating-compose-test kafka-ui
 
 # Краткая справка по локальному запуску
 help:
@@ -26,6 +26,7 @@ help:
 	@echo "make clean          Остановить стек и удалить локальные базы"
 	@echo "make status         Показать состояние контейнеров"
 	@echo "make logs           Показать логи"
+	@echo "make kafka-ui       Запустить панель диагностики Kafka"
 	@echo "make kafka-check    Проверить создание topic'ов и обмен сообщениями"
 	@echo "make credentials    Показать URL и локального администратора"
 	@echo "make telegram-login Создать опциональную Telegram session"
@@ -54,11 +55,11 @@ rating-up: init
 
 # Остановка контейнеров с сохранением данных
 down: init
-	@$(LOCAL_COMPOSE) down --remove-orphans
+	@$(LOCAL_COMPOSE) --profile diagnostics down --remove-orphans
 
 # Полное удаление контейнеров и локальных баз данных
 clean: init
-	@$(LOCAL_COMPOSE) down -v --remove-orphans
+	@$(LOCAL_COMPOSE) --profile diagnostics down -v --remove-orphans
 
 # Перезапуск стека без удаления данных
 restart: down up
@@ -75,7 +76,7 @@ sandbox-down:
 
 # Состояние всех контейнеров
 status: init
-	@$(LOCAL_COMPOSE) ps
+	@$(LOCAL_COMPOSE) --profile diagnostics ps
 
 # Адреса и локальная учётная запись администратора
 credentials: init
@@ -105,6 +106,10 @@ logs: init
 # Логи сервисов, обрабатывающих пользовательские запросы
 request-logs: init
 	@$(COMPOSE) logs -f api-gateway entities tasks task-hunter
+
+# Запуск панели и при необходимости брокера.
+kafka-ui: init
+	@$(COMPOSE) up -d --no-build kafka-ui
 
 # Проверка Kafka и полного цикла producer/consumer на временном topic'е
 kafka-check: init

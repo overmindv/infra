@@ -66,9 +66,9 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # kafka-ui — веб-панель для просмотра топиков, consumer-групп, лага и сообщений.
-  # Открывается на http://localhost:${KAFKA_UI_PORT:-8086} (никто не должен открывать :29092 в браузере — это TCP-порт брокера).
+  # Диагностика Kafka: make kafka-ui открывает панель на порту 8086.
   kafka-ui:
+    profiles: ["diagnostics"]
     image: ${KAFKA_UI_IMAGE:-provectuslabs/kafka-ui:latest}
     depends_on:
       kafka:
