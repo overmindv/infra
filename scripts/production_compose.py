@@ -977,6 +977,28 @@ def check_host(target, environment):
         raise ValueError(f"{peer} is on this Docker host; app and runner require separate VMs")
 
 
+def startup_timeout(value):
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError) as error:
+        raise argparse.ArgumentTypeError("startup timeout must be an integer between 1 and 1800 seconds") from error
+    if not 1 <= seconds <= 1800:
+        raise argparse.ArgumentTypeError("startup timeout must be between 1 and 1800 seconds")
+    return seconds
+
+
+def start_services(compose, environment, wait_timeout=None):
+    command = [*compose, "up", "-d", "--no-build"]
+    options = {"check": True, "cwd": ROOT, "env": environment}
+    if wait_timeout is not None:
+        command.extend(("--wait", "--wait-timeout", str(wait_timeout)))
+        options["timeout"] = wait_timeout + 60
+    try:
+        subprocess.run(command, **options)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("startup deadline exceeded; inspect containers before retrying") from error
+
+
 def main():
     parser = argparse.ArgumentParser(description="Validate or start a pinned Overmindv release")
     parser.add_argument("target", choices=PROJECTS)
@@ -985,6 +1007,8 @@ def main():
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--sandbox-migration", type=Path)
     parser.add_argument("--runner-tls-dir", type=Path)
+    parser.add_argument("--wait-timeout", type=startup_timeout,
+                        help="Wait 1..1800 seconds for running/healthy services; only with up")
     parser.add_argument("--content-tls-dir", type=Path)
     parser.add_argument("--catalog-kafka-tls-dir", type=Path)
     feed_mode = parser.add_mutually_exclusive_group()
@@ -1006,6 +1030,8 @@ def main():
                                       action="store_const", const="rollback")
     parser.add_argument("--kafka-finalized", action="store_true", help="Disable the legacy listener after client migration")
     args = parser.parse_args()
+    if args.wait_timeout is not None and args.action != "up":
+        parser.error("--wait-timeout requires up")
     app_files = (args.env_file, args.sandbox_migration, args.runner_tls_dir)
     if args.target == "app" and not all(app_files):
         parser.error("app requires --env-file, --sandbox-migration and --runner-tls-dir")
@@ -1064,8 +1090,9 @@ def main():
                     args.content_kafka, args.tasks_kafka, args.recommendations_kafka, args.kafka_finalized)
         if args.action == "up":
             check_host(args.target, environment)
-            subprocess.run([*compose, "up", "-d", "--no-build"], check=True, cwd=ROOT, env=environment)
-        print(f"{args.target}: production configuration accepted")
+            start_services(compose, environment, args.wait_timeout)
+        message = "production services ready" if args.wait_timeout is not None else "production configuration accepted"
+        print(f"{args.target}: {message}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"production compose: {error}\n")
 
