@@ -65,15 +65,50 @@ class ProductionWaitSmoke(unittest.TestCase):
                                 f"Path('/tmp/{marker}').write_text('keep'); time.sleep(120)"],
                     "depends_on": {"migration": {"condition": "service_completed_successfully"}},
                     "healthcheck": {
-                        "test": ["CMD", "python", "-c", "from pathlib import Path; raise SystemExit(not Path('/tmp/ready').is_file())"],
-                        "interval": "1s", "timeout": "1s", "retries": retries,
+                        "test": ["CMD", "python", "-c", "import os; raise SystemExit(not os.path.isfile('/tmp/ready'))"],
+                        "interval": "1s", "timeout": "5s", "retries": retries,
                     },
                 },
             },
         }
         path = Path(self.directory.name) / "compose.json"
         path.write_text(json.dumps(fixture), encoding="utf-8")
+        self.model = fixture
         return ["docker", "compose", "--project-directory", self.directory.name, "-f", str(path)]
+
+    def report_status(self):
+        try:
+            containers = self.containers()
+        except (OSError, subprocess.SubprocessError):
+            print(json.dumps({"fixture_status": "unavailable"}), file=sys.stderr)
+            return
+        records = []
+        for item in containers:
+            state = item.get("State", {})
+            health = state.get("Health", {})
+            records.append({
+                "service": item.get("Config", {}).get("Labels", {}).get("com.docker.compose.service"),
+                "state": state.get("Status"), "exit_code": state.get("ExitCode"),
+                "error": state.get("Error", "")[:160], "health": health.get("Status"),
+                "health_log": [{"exit_code": entry.get("ExitCode"), "output": entry.get("Output", "")[:256]}
+                               for entry in health.get("Log", [])[-3:]],
+            })
+        print(json.dumps({"fixture_status": records}), file=sys.stderr)
+
+    def start_ready(self, compose):
+        try:
+            deploy.start_services(compose, self.environment, 15, self.model)
+        except (ValueError, subprocess.SubprocessError):
+            self.report_status()
+            raise
+
+    def start_rejected(self, compose, timeout):
+        try:
+            deploy.start_services(compose, self.environment, timeout, self.model)
+        except (ValueError, subprocess.CalledProcessError):
+            return
+        self.report_status()
+        self.fail("startup accepted an unready fixture")
 
     def by_service(self):
         actual = self.containers()
@@ -95,35 +130,33 @@ class ProductionWaitSmoke(unittest.TestCase):
 
     def test_migration_finishes_before_ready_and_repeat_keeps_the_running_container(self):
         compose = self.compose()
-        deploy.start_services(compose, self.environment, 15)
+        self.start_ready(compose)
         first = self.by_service()
         self.assertEqual(first["migration"]["State"]["ExitCode"], 0)
         self.assertEqual(first["application"]["State"]["Health"]["Status"], "healthy")
         started = datetime.fromisoformat(first["application"]["State"]["StartedAt"].replace("Z", "+00:00"))
         migrated = datetime.fromisoformat(first["migration"]["State"]["FinishedAt"].replace("Z", "+00:00"))
         self.assertGreaterEqual(started, migrated)
-        deploy.start_services(compose, self.environment, 15)
+        self.start_ready(compose)
         repeated = self.by_service()
         self.assertEqual(repeated["application"]["Id"], first["application"]["Id"])
         self.assertEqual(self.docker("exec", repeated["application"]["Id"], "cat", "/tmp/ready"), "keep")
 
     def test_failed_migration_does_not_start_the_application(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(migration_exit=7), self.environment, 10)
+        self.start_rejected(self.compose(migration_exit=7), 10)
         actual = self.by_service()
         self.assertEqual(actual["migration"]["State"]["ExitCode"], 7)
         self.assertEqual(actual["application"]["State"]["Status"], "created")
 
     def test_readiness_timeout_keeps_containers_for_inspection(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(healthy=False), self.environment, 2)
+        self.start_rejected(self.compose(healthy=False), 2)
         actual = self.by_service()
         self.assertEqual(actual["application"]["State"]["Status"], "running")
+        self.assertNotEqual(actual["application"]["State"]["Health"]["Status"], "healthy")
         self.assertEqual(self.docker("exec", actual["application"]["Id"], "cat", "/tmp/never-ready"), "keep")
 
     def test_unhealthy_service_is_not_accepted(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(healthy=False, retries=1), self.environment, 10)
+        self.start_rejected(self.compose(healthy=False, retries=1), 10)
         actual = self.by_service()
         self.assertEqual(actual["application"]["State"]["Status"], "running")
         self.assertEqual(actual["application"]["State"]["Health"]["Status"], "unhealthy")

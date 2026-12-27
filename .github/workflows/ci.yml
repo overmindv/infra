@@ -35,7 +35,9 @@ jobs:
       - name: Pull the isolated readiness fixture
         run: docker pull python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
       - name: Check migration failure, readiness timeout and repeated start
-        run: python3 tests/production_wait_smoke.py
+        run: |
+          python3 tests/production_wait_smoke.py
+          python3 tests/production_wait_smoke.py
         env:
           OVM_DISPOSABLE_COMPOSE: "1"
 
