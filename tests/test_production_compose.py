@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import production_compose as deploy
+import production_wait_smoke as wait_fixture
 
 
 MODERATION_TOKEN = "CONTENT_GRPC_MODERATION_TOKEN"
@@ -166,6 +167,46 @@ class ProductionWaitTest(unittest.TestCase):
                 self.run_main(["runner", "check", "--wait-timeout", "30"])
         self.assertEqual(caught.exception.code, 2)
         compose.assert_not_called()
+
+
+class WaitFixtureDiagnosticsTest(unittest.TestCase):
+    def fixture(self):
+        case = wait_fixture.ProductionWaitSmoke(
+            "test_migration_finishes_before_ready_and_repeat_keeps_the_running_container")
+        case.environment = {}
+        return case
+
+    def test_diagnostics_are_bounded_and_exclude_environment(self):
+        case = self.fixture()
+        container = {
+            "Config": {"Labels": {"com.docker.compose.service": "application"},
+                       "Env": ["DO_NOT_LOG=unrelated-env-field"]},
+            "State": {"Status": "running", "ExitCode": 0, "Error": "e" * 400,
+                      "Health": {"Status": "starting", "Log": [{"ExitCode": -1, "Output": "x" * 1024}] * 8}},
+        }
+        output = io.StringIO()
+        with patch.object(case, "containers", return_value=[container]), contextlib.redirect_stderr(output):
+            case.report_status()
+        records = json.loads(output.getvalue())["fixture_status"]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["health"], "starting")
+        self.assertEqual(len(records[0]["error"]), 160)
+        self.assertEqual(len(records[0]["health_log"]), 3)
+        self.assertTrue(all(len(item["output"]) == 256 for item in records[0]["health_log"]))
+        self.assertNotIn("unrelated-env-field", output.getvalue())
+
+    def test_unavailable_diagnostics_preserve_the_original_start_error(self):
+        case = self.fixture()
+        failure = subprocess.CalledProcessError(1, ["docker", "compose"])
+        output = io.StringIO()
+        with patch.object(deploy, "start_services", side_effect=failure) as start, \
+                patch.object(case, "containers", side_effect=subprocess.TimeoutExpired(["docker"], 30)), \
+                contextlib.redirect_stderr(output):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                case.start_ready(["docker", "compose"])
+        self.assertIs(caught.exception, failure)
+        start.assert_called_once_with(["docker", "compose"], {}, 15)
+        self.assertEqual(json.loads(output.getvalue()), {"fixture_status": "unavailable"})
 
 
 class MaterialActivityComposeTest(unittest.TestCase):
