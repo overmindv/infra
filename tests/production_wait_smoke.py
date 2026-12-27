@@ -73,6 +73,7 @@ class ProductionWaitSmoke(unittest.TestCase):
         }
         path = Path(self.directory.name) / "compose.json"
         path.write_text(json.dumps(fixture), encoding="utf-8")
+        self.model = fixture
         return ["docker", "compose", "--project-directory", self.directory.name, "-f", str(path)]
 
     def report_status(self):
@@ -96,10 +97,18 @@ class ProductionWaitSmoke(unittest.TestCase):
 
     def start_ready(self, compose):
         try:
-            deploy.start_services(compose, self.environment, 15)
+            deploy.start_services(compose, self.environment, 15, self.model)
         except (ValueError, subprocess.SubprocessError):
             self.report_status()
             raise
+
+    def start_rejected(self, compose, timeout):
+        try:
+            deploy.start_services(compose, self.environment, timeout, self.model)
+        except (ValueError, subprocess.CalledProcessError):
+            return
+        self.report_status()
+        self.fail("startup accepted an unready fixture")
 
     def by_service(self):
         actual = self.containers()
@@ -134,22 +143,20 @@ class ProductionWaitSmoke(unittest.TestCase):
         self.assertEqual(self.docker("exec", repeated["application"]["Id"], "cat", "/tmp/ready"), "keep")
 
     def test_failed_migration_does_not_start_the_application(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(migration_exit=7), self.environment, 10)
+        self.start_rejected(self.compose(migration_exit=7), 10)
         actual = self.by_service()
         self.assertEqual(actual["migration"]["State"]["ExitCode"], 7)
         self.assertEqual(actual["application"]["State"]["Status"], "created")
 
     def test_readiness_timeout_keeps_containers_for_inspection(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(healthy=False), self.environment, 2)
+        self.start_rejected(self.compose(healthy=False), 2)
         actual = self.by_service()
         self.assertEqual(actual["application"]["State"]["Status"], "running")
+        self.assertNotEqual(actual["application"]["State"]["Health"]["Status"], "healthy")
         self.assertEqual(self.docker("exec", actual["application"]["Id"], "cat", "/tmp/never-ready"), "keep")
 
     def test_unhealthy_service_is_not_accepted(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            deploy.start_services(self.compose(healthy=False, retries=1), self.environment, 10)
+        self.start_rejected(self.compose(healthy=False, retries=1), 10)
         actual = self.by_service()
         self.assertEqual(actual["application"]["State"]["Status"], "running")
         self.assertEqual(actual["application"]["State"]["Health"]["Status"], "unhealthy")

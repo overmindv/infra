@@ -79,6 +79,9 @@ class ManifestImageTest(unittest.TestCase):
 
 
 class ProductionWaitTest(unittest.TestCase):
+    def setUp(self):
+        self.model = {"services": {"application": {"healthcheck": {"test": ["CMD", "true"]}}}}
+
     def test_timeout_bounds(self):
         for value in ("1", "600", "1800"):
             self.assertEqual(deploy.startup_timeout(value), int(value))
@@ -98,25 +101,69 @@ class ProductionWaitTest(unittest.TestCase):
     def test_wait_has_a_client_deadline_and_never_interpolates_shell(self):
         compose = ["docker", "compose", "--env-file", "/private/env with spaces"]
         environment = {"PATH": "fixture"}
-        with patch.object(deploy.subprocess, "run") as run:
-            deploy.start_services(compose, environment, 600)
-        run.assert_called_once_with([*compose, "up", "-d", "--no-build", "--wait", "--wait-timeout", "600"],
-                                    check=True, cwd=deploy.ROOT, env=environment, timeout=660)
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps({
+            "service": "application", "state": "running", "health": "healthy", "exit_code": 0}))
+        with patch.object(deploy.subprocess, "run", return_value=result) as run, \
+                patch.object(deploy.time, "monotonic", side_effect=[100, 102]):
+            deploy.start_services(compose, environment, 600, self.model)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0],
+                         [*compose, "up", "-d", "--no-build", "--wait", "--wait-timeout", "600"])
+        self.assertEqual(run.call_args_list[0].kwargs,
+                         {"check": True, "cwd": deploy.ROOT, "env": environment, "timeout": 660})
+        self.assertEqual(run.call_args.args[0][len(compose):-1], ["ps", "--all", "--orphans=false", "--format"])
+        self.assertEqual(run.call_args.args[0][:len(compose)], compose)
+        self.assertNotIn("Command", run.call_args.args[0][-1])
+        self.assertEqual(run.call_args.kwargs,
+                         {"check": True, "cwd": deploy.ROOT, "env": environment, "timeout": 658,
+                          "capture_output": True, "encoding": "utf-8"})
 
     def test_failed_migration_or_unhealthy_does_not_retry_or_remove_containers(self):
         failure = subprocess.CalledProcessError(1, ["docker", "compose"])
         with patch.object(deploy.subprocess, "run", side_effect=failure) as run:
             with self.assertRaises(subprocess.CalledProcessError):
-                deploy.start_services(["docker", "compose"], {}, 2)
+                deploy.start_services(["docker", "compose"], {}, 2, self.model)
         self.assertEqual(run.call_count, 1)
 
     def test_client_deadline_reports_failure_without_exposing_command(self):
         failure = subprocess.TimeoutExpired(["docker", "compose", "/private/path"], 62)
         with patch.object(deploy.subprocess, "run", side_effect=failure) as run:
             with self.assertRaisesRegex(ValueError, "startup deadline exceeded") as caught:
-                deploy.start_services(["docker", "compose"], {}, 2)
+                deploy.start_services(["docker", "compose"], {}, 2, self.model)
         self.assertNotIn("/private/path", str(caught.exception))
         self.assertEqual(run.call_count, 1)
+
+    def test_wait_requires_a_model_before_starting_anything(self):
+        with patch.object(deploy.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "validated Compose model"):
+            deploy.start_services(["docker", "compose"], {}, 2)
+        run.assert_not_called()
+
+    def test_zero_exit_with_starting_health_is_rejected(self):
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps({
+            "service": "application", "state": "running", "health": "starting", "exit_code": 0}))
+        with patch.object(deploy.subprocess, "run", return_value=result) as run, \
+                self.assertRaisesRegex(ValueError, "not ready"):
+            deploy.start_services(["docker", "compose"], {}, 2, self.model)
+        self.assertEqual(run.call_count, 2)
+
+    def test_status_query_cannot_extend_the_original_client_deadline(self):
+        for elapsed in (62, 63):
+            with self.subTest(elapsed=elapsed), patch.object(deploy.subprocess, "run") as run, \
+                    patch.object(deploy.time, "monotonic", side_effect=[100, 100 + elapsed]), \
+                    self.assertRaisesRegex(ValueError, "startup deadline exceeded"):
+                deploy.start_services(["docker", "compose"], {}, 2, self.model)
+            self.assertEqual(run.call_count, 1)
+
+    def test_status_query_failure_and_timeout_do_not_expose_output_or_retry(self):
+        failures = [subprocess.CalledProcessError(1, ["docker"], output="private-status", stderr="private-stderr"),
+                    subprocess.TimeoutExpired(["docker", "/private/path"], 10)]
+        for failure in failures:
+            with self.subTest(error=type(failure).__name__), \
+                    patch.object(deploy.subprocess, "run", side_effect=[None, failure]) as run, \
+                    self.assertRaises(ValueError) as caught:
+                deploy.start_services(["docker", "compose"], {}, 2, self.model)
+            self.assertEqual(run.call_count, 2)
+            self.assertNotIn("private", str(caught.exception))
 
     def run_main(self, arguments):
         with tempfile.TemporaryDirectory() as directory:
@@ -138,6 +185,7 @@ class ProductionWaitTest(unittest.TestCase):
         self.assertIs(check.call_args.args[0], model)
         host.assert_called_once_with("runner", environment)
         self.assertEqual(start.call_args.args[2], 30)
+        self.assertIs(start.call_args.args[3], model)
         self.assertIn("production services ready", output.getvalue())
 
     def test_wait_cannot_bypass_private_env_checks(self):
@@ -169,11 +217,84 @@ class ProductionWaitTest(unittest.TestCase):
         compose.assert_not_called()
 
 
+class StartedServicesTest(unittest.TestCase):
+    def setUp(self):
+        self.model = {"services": {
+            "migration": {},
+            "application": {"depends_on": {"migration": {"condition": "service_completed_successfully"}},
+                            "healthcheck": {"test": ["CMD", "true"]}},
+        }}
+        self.records = [
+            {"service": "migration", "state": "exited", "health": "", "exit_code": 0},
+            {"service": "application", "state": "running", "health": "healthy", "exit_code": 0},
+        ]
+
+    def check(self, records=None):
+        data = self.records if records is None else records
+        deploy.check_started_services(self.model, "\n".join(json.dumps(record) for record in data))
+
+    def test_successful_jobs_and_healthy_services_are_ready(self):
+        self.check()
+
+    def test_missing_extra_or_duplicate_containers_are_rejected(self):
+        for records in ([], self.records[:1], self.records[1:], self.records * 2,
+                        [*self.records, {"service": "other"}]):
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                self.check(records)
+
+    def test_startup_jobs_must_be_exited_with_integer_zero(self):
+        for field, value in (("state", "running"), ("state", "created"), ("state", "dead"),
+                             ("exit_code", 1), ("exit_code", None), ("exit_code", "0"), ("exit_code", False)):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "job has not completed"):
+                records = copy.deepcopy(self.records)
+                records[0][field] = value
+                self.check(records)
+
+    def test_runtime_state_and_health_cannot_be_missing_or_unready(self):
+        for field, value in (("state", "exited"), ("state", "restarting"), ("state", None),
+                             ("health", "starting"), ("health", "unhealthy"), ("health", ""), ("health", None)):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "not ready"):
+                records = copy.deepcopy(self.records)
+                records[1][field] = value
+                self.check(records)
+
+    def test_running_without_healthcheck_is_ready_but_inherited_unhealthy_is_not(self):
+        del self.model["services"]["application"]["healthcheck"]
+        self.records[1]["health"] = ""
+        self.check()
+        self.records[1]["health"] = "unhealthy"
+        with self.assertRaisesRegex(ValueError, "not ready"):
+            self.check()
+
+    def test_disabled_healthcheck_does_not_require_health(self):
+        for healthcheck in ({"disable": True}, {"test": ["NONE"]}):
+            with self.subTest(healthcheck=healthcheck):
+                self.model["services"]["application"]["healthcheck"] = healthcheck
+                self.records[1]["health"] = ""
+                self.check()
+
+    def test_all_requested_replicas_must_be_ready(self):
+        for count in ({"scale": 2}, {"deploy": {"replicas": 2}}):
+            with self.subTest(count=count):
+                model = copy.deepcopy(self.model)
+                model["services"]["application"].update(count)
+                with self.assertRaises(ValueError):
+                    deploy.check_started_services(model, "\n".join(map(json.dumps, self.records)))
+                deploy.check_started_services(model, "\n".join(map(json.dumps, [*self.records, self.records[1]])))
+
+    def test_invalid_status_data_is_rejected_without_printing_it(self):
+        for output in ("private-invalid-json", "null", "[]", '{"service":[]}', '{"service": "private-unexpected"}'):
+            with self.subTest(output=output), self.assertRaises(ValueError) as caught:
+                deploy.check_started_services(self.model, output)
+            self.assertNotIn("private", str(caught.exception))
+
+
 class WaitFixtureDiagnosticsTest(unittest.TestCase):
     def fixture(self):
         case = wait_fixture.ProductionWaitSmoke(
             "test_migration_finishes_before_ready_and_repeat_keeps_the_running_container")
         case.environment = {}
+        case.model = {"services": {"application": {}}}
         return case
 
     def test_diagnostics_are_bounded_and_exclude_environment(self):
@@ -205,7 +326,7 @@ class WaitFixtureDiagnosticsTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError) as caught:
                 case.start_ready(["docker", "compose"])
         self.assertIs(caught.exception, failure)
-        start.assert_called_once_with(["docker", "compose"], {}, 15)
+        start.assert_called_once_with(["docker", "compose"], {}, 15, case.model)
         self.assertEqual(json.loads(output.getvalue()), {"fixture_status": "unavailable"})
 
 
