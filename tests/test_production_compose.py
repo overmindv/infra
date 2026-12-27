@@ -1,5 +1,9 @@
+import contextlib
 import copy
 import hashlib
+import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -71,6 +75,97 @@ class ManifestImageTest(unittest.TestCase):
                 manifest["images"]["clamav"] = ref
                 with self.assertRaises(ValueError):
                     deploy.image_env(manifest, "app")
+
+
+class ProductionWaitTest(unittest.TestCase):
+    def test_timeout_bounds(self):
+        for value in ("1", "600", "1800"):
+            self.assertEqual(deploy.startup_timeout(value), int(value))
+        for value in ("0", "-1", "1801", "1.5", "forever", "2; echo unsafe"):
+            with self.subTest(value=value), self.assertRaises(deploy.argparse.ArgumentTypeError):
+                deploy.startup_timeout(value)
+
+    def test_wait_is_opt_in(self):
+        compose = ["docker", "compose", "-f", "fixture.json"]
+        environment = {"PATH": "fixture"}
+        with patch.object(deploy.subprocess, "run") as run:
+            deploy.start_services(compose, environment)
+        run.assert_called_once_with([*compose, "up", "-d", "--no-build"],
+                                    check=True, cwd=deploy.ROOT, env=environment)
+        self.assertEqual(compose, ["docker", "compose", "-f", "fixture.json"])
+
+    def test_wait_has_a_client_deadline_and_never_interpolates_shell(self):
+        compose = ["docker", "compose", "--env-file", "/private/env with spaces"]
+        environment = {"PATH": "fixture"}
+        with patch.object(deploy.subprocess, "run") as run:
+            deploy.start_services(compose, environment, 600)
+        run.assert_called_once_with([*compose, "up", "-d", "--no-build", "--wait", "--wait-timeout", "600"],
+                                    check=True, cwd=deploy.ROOT, env=environment, timeout=660)
+
+    def test_failed_migration_or_unhealthy_does_not_retry_or_remove_containers(self):
+        failure = subprocess.CalledProcessError(1, ["docker", "compose"])
+        with patch.object(deploy.subprocess, "run", side_effect=failure) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                deploy.start_services(["docker", "compose"], {}, 2)
+        self.assertEqual(run.call_count, 1)
+
+    def test_client_deadline_reports_failure_without_exposing_command(self):
+        failure = subprocess.TimeoutExpired(["docker", "compose", "/private/path"], 62)
+        with patch.object(deploy.subprocess, "run", side_effect=failure) as run:
+            with self.assertRaisesRegex(ValueError, "startup deadline exceeded") as caught:
+                deploy.start_services(["docker", "compose"], {}, 2)
+        self.assertNotIn("/private/path", str(caught.exception))
+        self.assertEqual(run.call_count, 1)
+
+    def run_main(self, arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "release.json"
+            manifest.write_text(json.dumps(fixture_release(b"SELECT 1;")), encoding="utf-8")
+            with patch.object(sys, "argv", ["production_compose.py", *arguments, "--manifest", str(manifest)]):
+                deploy.main()
+
+    def test_cli_wait_checks_the_model_and_host_before_start(self):
+        model, environment = {"fixture": "model"}, {"PATH": "fixture"}
+        output = io.StringIO()
+        with patch.object(deploy, "compose_env", return_value=environment), \
+                patch.object(deploy, "check_compose", return_value=model), \
+                patch.object(deploy, "check_model") as check, \
+                patch.object(deploy, "check_host") as host, \
+                patch.object(deploy, "start_services") as start, contextlib.redirect_stdout(output):
+            self.run_main(["runner", "up", "--wait-timeout", "30"])
+        check.assert_called_once()
+        self.assertIs(check.call_args.args[0], model)
+        host.assert_called_once_with("runner", environment)
+        self.assertEqual(start.call_args.args[2], 30)
+        self.assertIn("production services ready", output.getvalue())
+
+    def test_wait_cannot_bypass_private_env_checks(self):
+        with patch.object(deploy, "check_private_env", side_effect=ValueError("fixture ownership refusal")) as check, \
+                patch.object(deploy, "start_services") as start, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                self.run_main(["app", "up", "--wait-timeout", "30", "--env-file", "app.env",
+                               "--sandbox-migration", "migration.sql", "--runner-tls-dir", "tls"])
+        self.assertEqual(caught.exception.code, 1)
+        check.assert_called_once()
+        start.assert_not_called()
+
+    def test_failed_wait_never_prints_ready(self):
+        output = io.StringIO()
+        with patch.object(deploy, "check_compose"), patch.object(deploy, "check_model"), \
+                patch.object(deploy, "check_host"), \
+                patch.object(deploy, "start_services", side_effect=subprocess.CalledProcessError(1, ["docker"])), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                self.run_main(["runner", "up", "--wait-timeout", "30"])
+        self.assertEqual(caught.exception.code, 1)
+        self.assertNotIn("services ready", output.getvalue())
+
+    def test_check_rejects_wait_before_opening_manifest(self):
+        with patch.object(deploy, "check_compose") as compose, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                self.run_main(["runner", "check", "--wait-timeout", "30"])
+        self.assertEqual(caught.exception.code, 2)
+        compose.assert_not_called()
 
 
 class MaterialActivityComposeTest(unittest.TestCase):

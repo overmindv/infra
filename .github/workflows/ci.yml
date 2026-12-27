@@ -27,6 +27,18 @@ jobs:
       - name: Check catalog Kafka TLS and legacy client access
         run: sh tests/catalog-kafka-live.sh
 
+  production-wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Pull the isolated readiness fixture
+        run: docker pull python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+      - name: Check migration failure, readiness timeout and repeated start
+        run: python3 tests/production_wait_smoke.py
+        env:
+          OVM_DISPOSABLE_COMPOSE: "1"
+
   minio-suites:
     runs-on: ubuntu-latest
     timeout-minutes: 10
