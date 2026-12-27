@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -987,14 +988,59 @@ def startup_timeout(value):
     return seconds
 
 
-def start_services(compose, environment, wait_timeout=None):
+def check_started_services(model, output):
+    services = model["services"]
+    completed = {name for service in services.values() for name, dependency in service.get("depends_on", {}).items()
+                 if dependency.get("condition") == "service_completed_successfully" and dependency.get("required", True)}
+    try:
+        records = [json.loads(line) for line in output.splitlines() if line.strip()]
+    except (ValueError, TypeError) as error:
+        raise ValueError("invalid startup status response") from error
+    actual = {name: [] for name in services}
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("service"), str) or record["service"] not in actual:
+            raise ValueError("unexpected service in startup status response")
+        actual[record["service"]].append(record)
+    for name, service in services.items():
+        replicas = service.get("scale", service.get("deploy", {}).get("replicas", 1))
+        if type(replicas) is not int or replicas < 1 or len(actual[name]) != replicas:
+            raise ValueError(f"{name}: expected startup containers are missing or duplicated")
+        healthcheck = service.get("healthcheck", {})
+        needs_health = bool(healthcheck and not healthcheck.get("disable") and healthcheck.get("test") != ["NONE"])
+        for record in actual[name]:
+            if name in completed:
+                if record.get("state") != "exited" or type(record.get("exit_code")) is not int or record["exit_code"] != 0:
+                    raise ValueError(f"{name}: startup job has not completed successfully")
+            elif (record.get("state") != "running" or record.get("health") not in ("", "healthy")
+                  or (needs_health and record.get("health") != "healthy")):
+                raise ValueError(f"{name}: service is not ready")
+
+
+def start_services(compose, environment, wait_timeout=None, model=None):
     command = [*compose, "up", "-d", "--no-build"]
     options = {"check": True, "cwd": ROOT, "env": environment}
     if wait_timeout is not None:
+        if not isinstance(model, dict) or not model.get("services"):
+            raise ValueError("waiting requires the validated Compose model")
         command.extend(("--wait", "--wait-timeout", str(wait_timeout)))
         options["timeout"] = wait_timeout + 60
+        deadline = time.monotonic() + options["timeout"]
     try:
         subprocess.run(command, **options)
+        if wait_timeout is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("startup deadline exceeded; inspect containers before retrying")
+            # Read back state: a successful up alone does not establish readiness.
+            template = ('{"service":{{json .Service}},"state":{{json .State}},'
+                        '"health":{{json .Health}},"exit_code":{{json .ExitCode}}}')
+            try:
+                status = subprocess.run([*compose, "ps", "--all", "--orphans=false", "--format", template],
+                                        check=True, cwd=ROOT, env=environment, timeout=remaining,
+                                        capture_output=True, encoding="utf-8")
+            except subprocess.CalledProcessError as error:
+                raise ValueError("could not read startup container states") from error
+            check_started_services(model, status.stdout)
     except subprocess.TimeoutExpired as error:
         raise ValueError("startup deadline exceeded; inspect containers before retrying") from error
 
@@ -1085,12 +1131,13 @@ def main():
         compose = compose_args(args.target, env_file, content_tls, catalog_kafka_tls, args.feed_kafka,
                                sandbox_kafka_dir, args.sandbox_kafka_rollback, args.content_kafka, args.tasks_kafka,
                                args.recommendations_kafka, args.kafka_finalized)
-        check_model(check_compose(compose, environment), args.target, images, migration, runner_tls, content_tls,
+        model = check_compose(compose, environment)
+        check_model(model, args.target, images, migration, runner_tls, content_tls,
                     catalog_kafka_tls, args.feed_kafka, sandbox_kafka_dir, args.sandbox_kafka_rollback,
                     args.content_kafka, args.tasks_kafka, args.recommendations_kafka, args.kafka_finalized)
         if args.action == "up":
             check_host(args.target, environment)
-            start_services(compose, environment, args.wait_timeout)
+            start_services(compose, environment, args.wait_timeout, model)
         message = "production services ready" if args.wait_timeout is not None else "production configuration accepted"
         print(f"{args.target}: {message}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
